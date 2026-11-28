@@ -14,6 +14,15 @@ export const updateBatchNameBodySchema = z.object({
     .max(100, "Batch name cannot exceed 100 characters"),
 });
 
+export const listBatchesQuerySchema = z.object({
+  isDeleted: z
+    .preprocess((val) => val === "true" || val === true, z.boolean())
+    .optional()
+    .default(false),
+});
+
+export type ListBatchesQuery = z.infer<typeof listBatchesQuerySchema>;
+
 export const createBatchBodySchema = z.object({
   name: z.string().trim().min(1).max(100).optional(),
   termsAccepted: z
