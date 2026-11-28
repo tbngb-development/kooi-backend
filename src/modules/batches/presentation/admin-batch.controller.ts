@@ -16,6 +16,7 @@ import type { RetryFailedBatchUseCase } from "../application/use-cases/retry-fai
 import type { UpdateBatchNameUseCase } from "../application/use-cases/update-batch-name.use-case";
 import prisma from "../../../shared/config/database/prisma";
 import { TenantBadRequestError } from "../../tenants/domain/tenant.errors";
+import { listBatchesQuerySchema } from "./batch.schema";
 
 export class AdminBatchController {
   constructor(
@@ -58,7 +59,11 @@ export class AdminBatchController {
     try {
       const tenantId = this.resolveTenantId(req);
       const campaignId = await this.resolveCampaignId(req);
-      sendSuccess(res, await this.listBatchesUseCase.execute(tenantId, campaignId));
+      const { isDeleted } = listBatchesQuerySchema.parse(req.query);
+      sendSuccess(
+        res,
+        await this.listBatchesUseCase.execute(tenantId, campaignId, isDeleted),
+      );
     } catch (err) { next(err); }
   };
 
