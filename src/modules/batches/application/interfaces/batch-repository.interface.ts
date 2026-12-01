@@ -123,7 +123,10 @@ export interface BatchRepository {
   findExistingPhones(
     campaignId: string,
     phones: string[],
+    excludeBatchId?: string,
   ): Promise<Set<string>>;
+
+  findPhonesInBatch?(batchId: string): Promise<Set<string>>;
 
   getBatchSequenceNumber(
     campaignId: string,

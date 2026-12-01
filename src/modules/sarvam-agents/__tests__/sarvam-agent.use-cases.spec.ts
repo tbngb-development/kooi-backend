@@ -1060,6 +1060,50 @@ describe("Sarvam Agent Use Cases", () => {
         ).rejects.toThrow(SarvamAgentDuplicateAppIdError);
       });
     });
+
+    it("emits sarvam_agent.app_id_changed Discord event only when appId changes", async () => {
+      const publisher = { publish: vi.fn().mockResolvedValue(undefined) };
+      vi.mocked(mockAgentRepo.findById).mockResolvedValue(sampleAgentWithApiKey);
+      vi.mocked(mockAgentRepo.existsForApiKeyAndAppId).mockResolvedValue(false);
+      vi.mocked(mockAgentRepo.update).mockImplementation(async (_id, data) => ({
+        ...sampleAgentWithApiKey,
+        ...(data.appId ? { appId: data.appId } : {}),
+      }));
+
+      const useCase = new UpdateSarvamAgentUseCase(
+        mockAgentRepo,
+        mockApiKeyRepo,
+        mapper,
+        undefined,
+        publisher,
+      );
+
+      // Unchanged appId -> no event
+      await useCase.execute({ id: "agent-uuid-1", name: "Renamed" });
+      expect(publisher.publish).not.toHaveBeenCalled();
+
+      // Changed appId -> emits event
+      await useCase.execute({
+        id: "agent-uuid-1",
+        appId: "sarvam_app_02",
+        updatedBy: "admin-1",
+      });
+
+      expect(publisher.publish).toHaveBeenCalledTimes(1);
+      expect(publisher.publish).toHaveBeenCalledWith(
+        expect.objectContaining({
+          eventType: "sarvam_agent.app_id_changed",
+          eventVersion: 1,
+          actorId: "admin-1",
+          data: expect.objectContaining({
+            sarvamAgentId: "agent-uuid-1",
+            previousAppId: sampleAgentWithApiKey.appId,
+            newAppId: "sarvam_app_02",
+            updatedVariablesInSameRequest: false,
+          }),
+        }),
+      );
+    });
   });
 
   describe("Tenant Operations & Effective Value Resolution", () => {

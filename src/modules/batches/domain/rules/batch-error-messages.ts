@@ -19,7 +19,7 @@ export function toUserFriendlyError(technicalError: string): string {
 
   if (
     lower.includes("duplicate") &&
-    (lower.includes("all") || lower.includes("already exist"))
+    (/\ball\b/.test(lower) || lower.includes("already exist"))
   ) {
     return "All leads in your file have already been added to this campaign. Please upload a file with new leads.";
   }
@@ -64,6 +64,14 @@ export function toUserFriendlyError(technicalError: string): string {
 
   if (lower.includes("sarvam cohort processing failed")) {
     return "Sarvam cohort processing failed at the voice provider. Please verify your contact list and try again.";
+  }
+
+  if (
+    lower.includes("failed to upload cohort to sarvam") ||
+    lower.includes("sarvam cohort") ||
+    lower.includes("sarvam api")
+  ) {
+    return "Failed to sync leads with the voice provider (Sarvam). Please verify agent variables and configuration or contact support.";
   }
 
   // Fallback: generic but friendly

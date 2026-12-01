@@ -15,6 +15,11 @@ import {
 import { ValidationError } from "../../../../../shared/errors/validation.error";
 import type { Logger } from "../../../../../shared/logging/logger.interface";
 import {
+  type DiscordEvent,
+  type IDiscordEventsPublisher,
+  noopDiscordEventsPublisher,
+} from "../../../../../shared/config/external/notifications/discordevents-publisher";
+import {
   validateConnectionConfigs,
   validateRetryConfig,
   validateSarvamAgentVariables,
@@ -32,6 +37,7 @@ export class UpdateSarvamAgentUseCase {
     private readonly apiKeyRepository: ISarvamApiKeyRepository,
     private readonly mapper: SarvamAgentMapper,
     private readonly logger?: Logger,
+    private readonly notifications: IDiscordEventsPublisher = noopDiscordEventsPublisher,
   ) {}
 
   async execute(
@@ -296,6 +302,20 @@ export class UpdateSarvamAgentUseCase {
           },
         );
 
+        await this.publishAppIdChangedIfNeeded({
+          existing,
+          agentId: newAgent.id,
+          agentName: newAgent.name,
+          previousAppId: existing.appId,
+          newAppId: newAgent.appId,
+          appVersion: newAgent.appVersion,
+          variableCount: this.mapper.parseAgentVariables(
+            newAgent.agentVariables,
+          ).length,
+          updatedVariablesInSameRequest: dto.agentVariables !== undefined,
+          updatedBy: dto.updatedBy,
+        });
+
         return this.mapper.toAdminDTO(newAgent);
       }
     }
@@ -355,6 +375,73 @@ export class UpdateSarvamAgentUseCase {
       },
     );
 
+    await this.publishAppIdChangedIfNeeded({
+      existing,
+      agentId: updated.id,
+      agentName: updated.name,
+      previousAppId: existing.appId,
+      newAppId: updated.appId,
+      appVersion: updated.appVersion,
+      variableCount: this.mapper.parseAgentVariables(updated.agentVariables)
+        .length,
+      updatedVariablesInSameRequest: dto.agentVariables !== undefined,
+      updatedBy: dto.updatedBy,
+    });
+
     return this.mapper.toAdminDTO(updated);
+  }
+
+  private async publishAppIdChangedIfNeeded(input: {
+    existing: Awaited<ReturnType<ISarvamAgentRepository["findById"]>>;
+    agentId: string;
+    agentName: string;
+    previousAppId: string;
+    newAppId: string;
+    appVersion: number;
+    variableCount: number;
+    updatedVariablesInSameRequest: boolean;
+    updatedBy?: string;
+  }): Promise<void> {
+    if (input.previousAppId === input.newAppId) {
+      return;
+    }
+
+    try {
+      const tenantId =
+        input.existing?.apiKey?.tenant?.id ??
+        input.existing?.apiKey?.tenantId ??
+        "platform";
+      const tenantName = input.existing?.apiKey?.tenant?.name ?? tenantId;
+      const now = new Date();
+
+      const event: DiscordEvent = {
+        eventId: `sarvam_agent.app_id_changed:${input.agentId}:${now.getTime()}`,
+        eventType: "sarvam_agent.app_id_changed",
+        eventVersion: 1,
+        occurredAt: now.toISOString(),
+        tenantId,
+        source: "kooi-backend",
+        ...(input.updatedBy ? { actorId: input.updatedBy } : {}),
+        data: {
+          tenantId,
+          tenantName,
+          sarvamAgentId: input.agentId,
+          sarvamAgentName: input.agentName,
+          previousAppId: input.previousAppId,
+          newAppId: input.newAppId,
+          appVersion: input.appVersion,
+          variableCount: input.variableCount,
+          updatedVariablesInSameRequest: input.updatedVariablesInSameRequest,
+          dashboardPath: `/admin/sarvam-agents`,
+        },
+      };
+
+      await this.notifications.publish(event);
+    } catch (error) {
+      this.logger?.error("failed to publish sarvam_agent.app_id_changed event", error, {
+        action: "notification.publish_failed",
+        agentId: input.agentId,
+      });
+    }
   }
 }
