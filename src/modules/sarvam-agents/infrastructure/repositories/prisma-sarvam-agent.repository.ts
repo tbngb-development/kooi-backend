@@ -256,22 +256,20 @@ export class PrismaSarvamAgentRepository implements ISarvamAgentRepository {
     return result.count;
   }
 
+  private tenantAccessibleWhere(tenantId: string): Prisma.SarvamAgentWhereInput {
+    return {
+      status: "ACTIVE",
+      allowTenantVisible: true,
+      apiKey: {
+        tenantId,
+        isActive: true,
+      },
+    };
+  }
+
   async listAccessibleForTenant(tenantId: string): Promise<SarvamAgent[]> {
     return prisma.sarvamAgent.findMany({
-      where: {
-        status: "ACTIVE",
-        apiKey: {
-          isActive: true,
-        },
-        OR: [
-          { allowTenantVisible: true },
-          {
-            apiKey: {
-              tenantId,
-            },
-          },
-        ],
-      },
+      where: this.tenantAccessibleWhere(tenantId),
       orderBy: { name: "asc" },
     });
   }
@@ -283,18 +281,7 @@ export class PrismaSarvamAgentRepository implements ISarvamAgentRepository {
     return prisma.sarvamAgent.findFirst({
       where: {
         id,
-        status: "ACTIVE",
-        apiKey: {
-          isActive: true,
-        },
-        OR: [
-          { allowTenantVisible: true },
-          {
-            apiKey: {
-              tenantId,
-            },
-          },
-        ],
+        ...this.tenantAccessibleWhere(tenantId),
       },
     });
   }

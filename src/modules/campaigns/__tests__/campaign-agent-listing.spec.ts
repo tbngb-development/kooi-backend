@@ -144,7 +144,7 @@ describe("Campaign Agent Listing - Provider-Aware Agent Resolution", () => {
   });
 
   describe("findSarvamAgentWithApiKey", () => {
-    it("queries with ACTIVE status, active apiKey, and OR filter for allowTenantVisible and tenantId", async () => {
+    it("queries with ACTIVE status, allowTenantVisible, and active apiKey owned by tenantId", async () => {
       const mockAgentRecord = {
         id: "sarvam-agent-1",
         name: "Customer Support",
@@ -160,7 +160,7 @@ describe("Campaign Agent Listing - Provider-Aware Agent Resolution", () => {
         status: "ACTIVE",
         apiKey: {
           id: "key-1",
-          tenantId: "platform-tenant-uuid",
+          tenantId,
           apiKeyEncrypted: "encrypted",
           workspaceId: "wrk-1",
           organizationId: "org-1",
@@ -180,17 +180,11 @@ describe("Campaign Agent Listing - Provider-Aware Agent Resolution", () => {
         where: {
           id: "sarvam-agent-1",
           status: "ACTIVE",
+          allowTenantVisible: true,
           apiKey: {
+            tenantId,
             isActive: true,
           },
-          OR: [
-            { allowTenantVisible: true },
-            {
-              apiKey: {
-                tenantId,
-              },
-            },
-          ],
         },
         include: {
           apiKey: true,
