@@ -1106,4 +1106,112 @@ describe("BatchProcessingWorker (Sarvam Flow)", () => {
       expect.stringContaining("Sarvam"),
     );
   });
+
+  it("formats first, middle, and last names before uploading Sarvam cohort CSV when CSV uses customer_name or name headers", async () => {
+    const csvContent = [
+      "contact_number,customer_name,account_number",
+      "+919876543210,Md. Abbas Firdous,ACC-101",
+      "+919876543211,Dr. K. Priya Nair,ACC-102",
+    ].join("\n");
+
+    vi.mocked(axios.get).mockResolvedValueOnce({
+      data: Buffer.from(csvContent, "utf-8"),
+    });
+
+    const createdLeads: any[] = [];
+    vi.mocked(mockBatchRepo.createLeads).mockImplementationOnce(async (leads) => {
+      createdLeads.push(...leads);
+      return leads.length;
+    });
+    vi.mocked(mockBatchRepo.findPendingLeads).mockImplementationOnce(async () =>
+      createdLeads.map((l, idx) => ({
+        id: `lead-${idx + 1}`,
+        name: l.name,
+        phone: l.phone,
+        email: l.email ?? null,
+        company: l.company ?? null,
+        metadata: l.metadata ?? {},
+      })),
+    );
+
+    const job = {
+      data: {
+        batchId,
+        tenantId,
+        campaignId,
+        rawFileUrl: "https://storage.example.com/raw.csv",
+        fileName: "leads.csv",
+        scheduledAt: null,
+        runImmediately: false,
+        retryConfig: null,
+        termsVersion: "1.0",
+      },
+      opts: { attempts: 1 },
+      attemptsMade: 0,
+    } as any;
+
+    await worker.process(job);
+
+    expect(mockSarvamCohortClient.uploadCohort).toHaveBeenCalledTimes(1);
+    const uploadedCsv = vi
+      .mocked(mockSarvamCohortClient.uploadCohort)
+      .mock.calls[0][0].cohortFile.toString("utf-8");
+
+    const lines = uploadedCsv.trim().split("\n");
+    expect(lines[0]).toBe("contact_number,customer_name,account_number");
+    expect(lines[1]).toBe("+919876543210,Abbas,ACC-101");
+    expect(lines[2]).toBe("+919876543211,Priya,ACC-102");
+  });
+
+  it("cleans lead.name in leadParser even when the uploaded CSV column header is literally 'name'", async () => {
+    const csvContent = [
+      "phone,name,account_number",
+      "+919876543210,Rahul Kumar Sharma,ACC-201",
+    ].join("\n");
+
+    vi.mocked(axios.get).mockResolvedValueOnce({
+      data: Buffer.from(csvContent, "utf-8"),
+    });
+
+    const createdLeads: any[] = [];
+    vi.mocked(mockBatchRepo.createLeads).mockImplementationOnce(async (leads) => {
+      createdLeads.push(...leads);
+      return leads.length;
+    });
+    vi.mocked(mockBatchRepo.findPendingLeads).mockImplementationOnce(async () =>
+      createdLeads.map((l, idx) => ({
+        id: `lead-${idx + 1}`,
+        name: l.name,
+        phone: l.phone,
+        email: l.email ?? null,
+        company: l.company ?? null,
+        metadata: l.metadata ?? {},
+      })),
+    );
+
+    const job = {
+      data: {
+        batchId,
+        tenantId,
+        campaignId,
+        rawFileUrl: "https://storage.example.com/raw.csv",
+        fileName: "leads.csv",
+        scheduledAt: null,
+        runImmediately: false,
+        retryConfig: null,
+        termsVersion: "1.0",
+      },
+      opts: { attempts: 1 },
+      attemptsMade: 0,
+    } as any;
+
+    await worker.process(job);
+
+    expect(createdLeads[0].name).toBe("Rahul");
+    const uploadedCsv = vi
+      .mocked(mockSarvamCohortClient.uploadCohort)
+      .mock.calls[0][0].cohortFile.toString("utf-8");
+    const lines = uploadedCsv.trim().split("\n");
+    expect(lines[1]).toBe("+919876543210,Rahul,ACC-201");
+  });
 });
