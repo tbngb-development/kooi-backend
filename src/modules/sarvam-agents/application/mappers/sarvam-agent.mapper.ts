@@ -1,4 +1,8 @@
-import type { SarvamAgent, SarvamAgentTenantOverride } from "@prisma/client";
+import type {
+  SarvamAgent,
+  SarvamAgentTenantOverride,
+  SarvamTelephonyConnectionBilling,
+} from "@prisma/client";
 import type { SarvamAgentWithApiKeyAndTenant } from "../interfaces/sarvam-agent-repository.interface";
 import { normalizeVariableOptions } from "../../../../shared/utils/variable-options";
 import type {
@@ -8,6 +12,7 @@ import type {
   SarvamOutputVariable,
   EffectiveSarvamVariable,
   SarvamConnectionConfig,
+  SarvamConnectionBillingInfo,
   SarvamRetryConfig,
   SarvamAllowedSchedule,
   SarvamAudioRecording,
@@ -160,13 +165,22 @@ export class SarvamAgentMapper {
           typeof (item as any).agent_phone_number === "string"
         );
       })
-      .map((item) => ({
-        connection_id: item.connection_id.trim(),
-        agent_phone_number: item.agent_phone_number?.trim() || "",
-        phone_numbers:
-          (item as any).phone_numbers ||
-          (item.agent_phone_number ? [item.agent_phone_number.trim()] : []),
-      }));
+      .map((item) => {
+        const rawRental = (item as { monthly_rental_paisa?: unknown })
+          .monthly_rental_paisa;
+        const monthly_rental_paisa =
+          typeof rawRental === "number" && Number.isFinite(rawRental)
+            ? Math.max(0, Math.floor(rawRental))
+            : 0;
+        return {
+          connection_id: item.connection_id.trim(),
+          agent_phone_number: item.agent_phone_number?.trim() || "",
+          phone_numbers:
+            (item as any).phone_numbers ||
+            (item.agent_phone_number ? [item.agent_phone_number.trim()] : []),
+          monthly_rental_paisa,
+        };
+      });
   }
 
   parseRetryConfig(data: unknown): SarvamRetryConfig {
@@ -287,12 +301,45 @@ export class SarvamAgentMapper {
     return recordings;
   }
 
-  toAdminDTO(agent: SarvamAgentWithApiKeyAndTenant): SarvamAgentAdminResponseDTO {
+  toAdminDTO(
+    agent: SarvamAgentWithApiKeyAndTenant,
+    billings?: SarvamTelephonyConnectionBilling[],
+  ): SarvamAgentAdminResponseDTO {
     const audioRecordings = this.parseAudioRecordings(
       agent.audioRecordings,
       agent.audioUrl,
     );
     const audioUrl = audioRecordings[0]?.audioUrl ?? agent.audioUrl ?? null;
+    const connectionConfigs = this.parseConnectionConfigs(agent.connectionConfigs);
+
+    let connectionBillings: SarvamConnectionBillingInfo[] | undefined;
+    if (billings) {
+      const billingByKey = new Map(
+        billings.map((b) => [
+          `${b.connectionId}::${b.agentPhoneNumber}`,
+          b,
+        ]),
+      );
+      connectionBillings = connectionConfigs
+        .map((cfg) => {
+          const phone = cfg.agent_phone_number ?? "";
+          const match = billingByKey.get(`${cfg.connection_id}::${phone}`);
+          if (!match) return null;
+          return {
+            connectionId: match.connectionId,
+            agentPhoneNumber: match.agentPhoneNumber,
+            monthlyRentalPaisa: match.monthlyRentalPaisa,
+            isActive: match.isActive,
+            nextDueDate: match.nextDueDate
+              ? match.nextDueDate.toISOString()
+              : null,
+            lastBilledAt: match.lastBilledAt
+              ? match.lastBilledAt.toISOString()
+              : null,
+          };
+        })
+        .filter((b): b is SarvamConnectionBillingInfo => b !== null);
+    }
 
     return {
       id: agent.id,
@@ -308,7 +355,8 @@ export class SarvamAgentMapper {
       agentVariables: this.parseAgentVariables(agent.agentVariables),
       welcomeMessage: this.parseWelcomeMessage(agent.welcomeMessage),
       outputVariables: this.parseOutputVariables(agent.outputVariables),
-      connectionConfigs: this.parseConnectionConfigs(agent.connectionConfigs),
+      connectionConfigs,
+      ...(connectionBillings !== undefined && { connectionBillings }),
       retryConfig: this.parseRetryConfig(agent.retryConfig),
       allowedSchedule: this.parseAllowedSchedule(agent.allowedSchedule),
       allowTenantVisible: agent.allowTenantVisible,

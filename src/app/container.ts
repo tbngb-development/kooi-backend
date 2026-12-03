@@ -375,11 +375,24 @@ export function buildContainer(): AppContainer {
 
   const sarvamAgents = buildSarvamAgentModule({
     sarvamApiKeyRepository: sarvamApiKeys.repository,
+    walletRepository: wallet.repository,
+    checkLowBalance: wallet.useCases.checkLowBalance,
+    creditEnforcement: wallet.useCases.creditEnforcement,
+    emailOutboxRepository,
     authenticate,
     authorize,
     logger,
     eventPublisher: discordEventsPublisher,
   });
+
+  sarvamApiKeys.useCases.update.setOnStatusChanged(
+    async (tenantId, updatedBy) => {
+      await sarvamAgents.useCases.syncTelephonyConnections.execute({
+        tenantId,
+        triggeredBy: updatedBy,
+      });
+    },
+  );
 
   const sarvamCohortClient = new SarvamCohortClient(env.sarvam.apiUrl, logger?.child({ component: "SarvamCohortClient" }));
 

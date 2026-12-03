@@ -30,6 +30,15 @@ const server = app.listen(env.port, () => {
     container.teamInvitations.schedulers.invitationExpiry.start();
     container.teamInvitations.workers.invitationEmail.start();
     container.calls.schedulers.sarvamRecording?.start();
+    if (env.sarvam.telephonyRentalSchedulerEnabled) {
+      container.sarvamAgents.schedulers.telephonyRental.start();
+    } else {
+      logger.info("Telephony rental scheduler disabled by environment config", {
+        action: "scheduler.disabled",
+        jobId: "telephony-rental",
+        nodeEnv: env.nodeEnv,
+      });
+    }
     container.discordOutboxRelay.start();
     container.emailOutboxRelay.start();
     logger.info("Background schedulers started");
@@ -52,6 +61,7 @@ function gracefulShutdown(signal: string): void {
   void container.teamInvitations.schedulers.invitationExpiry.stop();
   void container.teamInvitations.workers.invitationEmail.stop();
   container.calls.schedulers.sarvamRecording?.stop();
+  container.sarvamAgents.schedulers.telephonyRental.stop();
   container.discordOutboxRelay.stop();
   container.emailOutboxRelay.stop();
   server.close(async () => {

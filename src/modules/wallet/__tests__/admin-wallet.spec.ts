@@ -55,6 +55,12 @@ describe("Admin Wallet Module — Unit Tests", () => {
         cashDelta: -20000,
         cashBalanceAfter: 80000,
       }),
+      debitInTransaction: vi.fn().mockResolvedValue({
+        ...mockTx,
+        type: "DEBIT",
+        cashDelta: -20000,
+        cashBalanceAfter: 80000,
+      }),
       listTransactions: vi.fn().mockResolvedValue({
         items: [mockTx],
         total: 1,

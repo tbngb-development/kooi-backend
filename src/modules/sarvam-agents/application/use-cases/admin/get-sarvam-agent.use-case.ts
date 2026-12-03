@@ -1,4 +1,5 @@
 import type { ISarvamAgentRepository } from "../../interfaces/sarvam-agent-repository.interface";
+import type { ISarvamConnectionBillingRepository } from "../../interfaces/sarvam-connection-billing-repository.interface";
 import type { SarvamAgentMapper } from "../../mappers/sarvam-agent.mapper";
 import type { SarvamAgentAdminResponseDTO } from "../../dto/sarvam-agent.dto";
 import { SarvamAgentNotFoundError } from "../../../domain/errors/sarvam-agent.errors";
@@ -7,6 +8,7 @@ export class GetSarvamAgentUseCase {
   constructor(
     private readonly repository: ISarvamAgentRepository,
     private readonly mapper: SarvamAgentMapper,
+    private readonly billingRepo?: ISarvamConnectionBillingRepository,
   ) {}
 
   async execute(id: string): Promise<SarvamAgentAdminResponseDTO> {
@@ -19,7 +21,12 @@ export class GetSarvamAgentUseCase {
       throw new SarvamAgentNotFoundError(id);
     }
 
-    return this.mapper.toAdminDTO(agent);
+    const billings =
+      this.billingRepo && agent.apiKey?.tenantId
+        ? await this.billingRepo.findActiveByTenantId(agent.apiKey.tenantId)
+        : undefined;
+
+    return this.mapper.toAdminDTO(agent, billings);
   }
 }
 

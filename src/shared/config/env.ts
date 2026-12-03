@@ -56,6 +56,10 @@ export const env = {
     webhookSecret:
       process.env.SARVAM_WEBHOOK_SECRET ||
       "kooi-sarvam-secret",
+    telephonyRentalSchedulerEnabled:
+      process.env.TELEPHONY_RENTAL_SCHEDULER_ENABLED !== undefined
+        ? process.env.TELEPHONY_RENTAL_SCHEDULER_ENABLED === "true"
+        : (process.env.NODE_ENV || "development") === "production",
   },
 
   webhook: {

@@ -16,6 +16,7 @@ describe("Tenant Wallet Separation & Summary", () => {
       create: vi.fn(),
       credit: vi.fn(),
       debit: vi.fn(),
+      debitInTransaction: vi.fn(),
       listTransactions: vi.fn(),
       getTransactionSummary: vi.fn(),
       findTransactionByIdAndTenant: vi.fn(),

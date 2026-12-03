@@ -1,9 +1,11 @@
 import type {
+  Prisma,
   Wallet,
   WalletTransaction,
   WalletTxType,
   WalletTxSourceType,
 } from "@prisma/client";
+import type { WalletDeductionMode } from "../../domain/rules/bonus-first-deduction.rules";
 
 export interface CreateWalletData {
   tenantId: string;
@@ -35,6 +37,7 @@ export interface DebitWalletData {
   idempotencyKey: string;
   createdBy?: string | null;
   allowOverdraft?: boolean;
+  deductFrom?: WalletDeductionMode;
 }
 
 export interface ListTransactionsOptions {
@@ -78,6 +81,10 @@ export interface WalletRepository {
 
   credit(data: CreditWalletData): Promise<WalletTransaction>;
   debit(data: DebitWalletData): Promise<WalletTransaction>;
+  debitInTransaction(
+    tx: Prisma.TransactionClient,
+    data: DebitWalletData,
+  ): Promise<WalletTransaction>;
 
   listTransactions(
     tenantId: string,

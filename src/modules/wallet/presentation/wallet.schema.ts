@@ -24,6 +24,7 @@ export const listTransactionsQuerySchema = z.object({
       "BONUS_EXPIRY",
       "ADMIN_ADJUSTMENT",
       "REFUND",
+      "TELEPHONY_RENTAL",
     ])
     .optional(),
   startDate: z.string().datetime().optional(),

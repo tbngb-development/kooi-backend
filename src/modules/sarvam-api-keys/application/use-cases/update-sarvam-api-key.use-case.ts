@@ -9,12 +9,23 @@ import { SarvamApiKeyNotFoundError } from "../../domain/errors/sarvam-api-key.er
 import type { Logger } from "../../../../shared/logging/logger.interface";
 
 export class UpdateSarvamApiKeyUseCase {
+  private onStatusChanged?: (
+    tenantId: string,
+    updatedBy?: string,
+  ) => Promise<unknown>;
+
   constructor(
     private readonly repository: ISarvamApiKeyRepository,
     private readonly encryptionService: ISarvamApiKeyEncryptionService,
     private readonly mapper: SarvamApiKeyMapper,
     private readonly logger?: Logger,
   ) {}
+
+  setOnStatusChanged(
+    listener: (tenantId: string, updatedBy?: string) => Promise<unknown>,
+  ): void {
+    this.onStatusChanged = listener;
+  }
 
   async execute(
     dto: UpdateSarvamApiKeyDTO,
@@ -40,6 +51,22 @@ export class UpdateSarvamApiKeyUseCase {
       ...(dto.isActive !== undefined && { isActive: dto.isActive }),
       updatedBy: dto.updatedBy,
     });
+
+    if (
+      dto.isActive !== undefined &&
+      dto.isActive !== existing.isActive &&
+      this.onStatusChanged
+    ) {
+      try {
+        await this.onStatusChanged(updated.tenantId, dto.updatedBy);
+      } catch (err) {
+        this.logger?.error("Non-fatal telephony sync error after Sarvam API key update", err, {
+          action: "sarvam_api_key.billing_sync_failed",
+          keyId: updated.id,
+          tenantId: updated.tenantId,
+        });
+      }
+    }
 
     this.logger?.info("Updated Sarvam API key", {
       action: "sarvam_api_key.updated",

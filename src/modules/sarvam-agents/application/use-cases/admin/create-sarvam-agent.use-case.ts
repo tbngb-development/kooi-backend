@@ -23,6 +23,9 @@ import {
   validateRetryConfig,
   validateSarvamAgentVariables,
 } from "../../../domain/rules/sarvam-agent-config.rules";
+import type { ISarvamConnectionBillingRepository } from "../../interfaces/sarvam-connection-billing-repository.interface";
+import type { SyncTenantTelephonyConnectionsUseCase } from "../billing/sync-tenant-telephony-connections.use-case";
+import { assertNoSharedConnectionRentalConflicts } from "../billing/shared-connection-validation.helper";
 
 export class CreateSarvamAgentUseCase {
   constructor(
@@ -30,6 +33,8 @@ export class CreateSarvamAgentUseCase {
     private readonly apiKeyRepository: ISarvamApiKeyRepository,
     private readonly mapper: SarvamAgentMapper,
     private readonly logger?: Logger,
+    private readonly syncTelephonyConnections?: SyncTenantTelephonyConnectionsUseCase,
+    private readonly billingRepo?: ISarvamConnectionBillingRepository,
   ) {}
 
   async execute(
@@ -125,7 +130,18 @@ export class CreateSarvamAgentUseCase {
       welcomeMessage.interpolationVariables = referencedKeys;
     }
 
-    const connectionConfigs = validateConnectionConfigs(dto.connectionConfigs);
+    const connectionConfigs = validateConnectionConfigs(dto.connectionConfigs).map(
+      (c) => ({
+        ...c,
+        monthly_rental_paisa: c.monthly_rental_paisa ?? 0,
+      }),
+    );
+    await assertNoSharedConnectionRentalConflicts({
+      billingRepo: this.billingRepo,
+      tenantId: apiKey.tenantId,
+      configs: connectionConfigs,
+    });
+
     const retryConfig = validateRetryConfig(dto.retryConfig);
 
     const created = await this.repository.create({
@@ -159,6 +175,22 @@ export class CreateSarvamAgentUseCase {
       createdBy: dto.createdBy,
     });
 
-    return this.mapper.toAdminDTO(created);
+    let billings;
+    if (this.syncTelephonyConnections) {
+      try {
+        billings = await this.syncTelephonyConnections.execute({
+          tenantId: created.apiKey.tenantId,
+          triggeredBy: dto.createdBy,
+        });
+      } catch (err) {
+        this.logger?.error("Non-fatal telephony sync error after agent creation", err, {
+          action: "sarvam_agent.create_billing_sync_failed",
+          agentId: created.id,
+          tenantId: created.apiKey.tenantId,
+        });
+      }
+    }
+
+    return this.mapper.toAdminDTO(created, billings);
   }
 }

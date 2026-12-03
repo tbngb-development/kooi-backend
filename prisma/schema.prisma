@@ -55,6 +55,7 @@ model Tenant {
   apiKeys       TenantApiKey[]
   sarvamApiKey  SarvamApiKey?
   sarvamAgentOverrides SarvamAgentTenantOverride[]
+  sarvamConnectionBillings SarvamTelephonyConnectionBilling[]
   walletIncidentState WalletIncidentState?
 
   @@index([email])
@@ -740,6 +741,7 @@ enum WalletTxSourceType {
   BONUS_EXPIRY
   ADMIN_ADJUSTMENT
   REFUND
+  TELEPHONY_RENTAL
 }
 
 model WalletTransaction {
@@ -1522,4 +1524,32 @@ model EmailOutbox {
   updatedAt         DateTime          @updatedAt
 
   @@index([status, nextAttemptAt])
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// SARVAM TELEPHONY CONNECTION MONTHLY BILLING
+// ─────────────────────────────────────────────────────────────────────────────
+
+model SarvamTelephonyConnectionBilling {
+  id                       String    @id @default(uuid())
+  tenantId                 String
+  connectionId             String
+  agentPhoneNumber         String
+  monthlyRentalPaisa       Int       @default(0)
+  isActive                 Boolean   @default(true)
+  billingAnchorDay         Int?
+  billingCycleCount        Int       @default(0)
+  consecutiveUnpaidCycles  Int       @default(0)
+  pausedAt                 DateTime?
+  suspendedForNonPaymentAt DateTime?
+  nextDueDate              DateTime?
+  lastBilledAt             DateTime?
+  createdAt                DateTime  @default(now())
+  updatedAt                DateTime  @updatedAt
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@unique([tenantId, connectionId, agentPhoneNumber], name: "uniq_sarvam_conn_billing")
+  @@index([isActive, nextDueDate])
+  @@index([tenantId])
 }
