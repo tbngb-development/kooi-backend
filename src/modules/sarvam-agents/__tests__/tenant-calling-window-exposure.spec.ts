@@ -55,4 +55,30 @@ describe("tenant Sarvam agent calling window exposure", () => {
       timezone: "Asia/Kolkata",
     });
   });
+
+  it("rejects partial or malformed allowedSchedule instead of substituting defaults", () => {
+    expect(mapper.parseAllowedSchedule({})).toBeUndefined();
+    expect(
+      mapper.parseAllowedSchedule({
+        allowed_start_time: "25:00",
+        allowed_end_time: "18:30",
+        allowed_days: ["Monday"],
+      }),
+    ).toBeUndefined();
+    expect(
+      mapper.parseAllowedSchedule({
+        allowed_start_time: "09:30",
+        allowed_end_time: "18:30",
+        allowed_days: [],
+      }),
+    ).toBeUndefined();
+    expect(
+      mapper.parseAllowedSchedule({
+        allowed_start_time: "09:30",
+        allowed_end_time: "18:30",
+        allowed_days: ["Monday"],
+        timezone: "Invalid/Timezone",
+      }),
+    ).toBeUndefined();
+  });
 });

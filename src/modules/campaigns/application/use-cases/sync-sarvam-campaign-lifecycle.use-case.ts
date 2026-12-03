@@ -143,6 +143,45 @@ export class SyncSarvamCampaignLifecycleUseCase {
             extra,
           );
 
+          if (
+            effectiveKooiStatus === "RUNNING" &&
+            campaign.status === "SCHEDULED"
+          ) {
+            try {
+              const batches =
+                (await this.batchRepo.list?.(
+                  campaign.tenantId,
+                  campaign.id,
+                  false,
+                )) ?? [];
+              const nowMs = Date.now();
+              const dueScheduledBatches = batches.filter(
+                (b) =>
+                  b.status === "SCHEDULED" &&
+                  (!b.scheduledAt || new Date(b.scheduledAt).getTime() <= nowMs),
+              );
+
+              for (const batch of dueScheduledBatches) {
+                await this.batchRepo.update?.(batch.id, { status: "RUNNING" });
+              }
+
+              if (dueScheduledBatches.length > 0) {
+                await this.batchRepo.recalculateCampaignStats?.(campaign.id);
+              }
+            } catch (batchErr) {
+              this.log?.warn(
+                "Failed to transition due scheduled batches to RUNNING on campaign start",
+                {
+                  campaignId: campaign.id,
+                  error:
+                    batchErr instanceof Error
+                      ? batchErr.message
+                      : String(batchErr),
+                },
+              );
+            }
+          }
+
           if (isTerminal) {
             try {
               const batches =
