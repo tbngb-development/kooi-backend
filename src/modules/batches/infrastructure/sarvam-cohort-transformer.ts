@@ -2,6 +2,10 @@ import {
   isIndianPhone,
   normalizePhoneNumber,
 } from "../../leads/domain/rules/phone.rules";
+import {
+  cleanCustomerName,
+  isValidCustomerName,
+} from "../../leads/domain/rules/name.rules";
 import type { LeadRow } from "../../leads/infrastructure/leadParser";
 import { serializeCsv } from "../../../shared/utils/csv";
 import type {
@@ -41,6 +45,17 @@ export interface SarvamCohortTransformResult {
   missingRequiredVariables: string[];
   missingRequiredDetails: MissingVariableDetail[];
   totalLeads: number;
+}
+
+const CONVERSATIONAL_NAME_VAR_KEYS = new Set([
+  "customer_name",
+  "recipient_name",
+]);
+
+function formatLeadNameValue(rawName: string | undefined): string | undefined {
+  if (!rawName) return undefined;
+  const formatted = cleanCustomerName(rawName);
+  return formatted && isValidCustomerName(formatted) ? formatted : "";
 }
 
 export class SarvamCohortTransformer {
@@ -113,11 +128,18 @@ export class SarvamCohortTransformer {
           (lead.metadata as Record<string, unknown>)[varKey] !== null
         ) {
           val = String((lead.metadata as Record<string, unknown>)[varKey]).trim();
-        } else if (
-          (varKey === "customer_name" || varKey === "recipient_name") &&
+        }
+
+        if (
+          (val === undefined || val === "") &&
+          CONVERSATIONAL_NAME_VAR_KEYS.has(varKey) &&
           lead.name
         ) {
           val = lead.name.trim();
+        }
+
+        if (CONVERSATIONAL_NAME_VAR_KEYS.has(varKey) && val !== undefined) {
+          val = formatLeadNameValue(val);
         }
 
         // Fallbacks: Campaign -> Override -> Agent Default -> ""

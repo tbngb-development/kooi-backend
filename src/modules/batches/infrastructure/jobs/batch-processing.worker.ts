@@ -35,6 +35,7 @@ import {
 } from "../../../../shared/utils/bolna-date";
 import type { RetryConfig } from "../../../../shared/types/bolna.types";
 import { toUserFriendlyError } from "../../domain/rules/batch-error-messages";
+import { AppError } from "../../../../shared/errors/app.error";
 import axios from "axios";
 import { assertTenantNotFrozen } from "../../../../shared/utils/tenant-freeze.guard";
 import type { IPhoneNumberRepository } from "../../../phone-numbers/application/interfaces/phone-number-repository.interface";
@@ -64,6 +65,25 @@ export interface BatchJobData {
 }
 
 const CHUNK_SIZE = 500;
+const NON_RETRYABLE_PROVIDER_STATUS_CODES = new Set([400, 401, 403, 404, 422]);
+
+function isNonRetryableProviderError(err: unknown): boolean {
+  return (
+    err instanceof AppError &&
+    NON_RETRYABLE_PROVIDER_STATUS_CODES.has(err.statusCode)
+  );
+}
+
+/**
+ * Strips URLs, long digit sequences (phones), and truncates raw provider errors
+ * so Discord operational alerts never carry contact PII or file URLs.
+ */
+function sanitizeProviderErrorForNotification(raw: string): string {
+  return raw
+    .replace(/https?:\/\/\S+/gi, "[REDACTED_URL]")
+    .replace(/\+?\d[\d\s-]{8,}\d/g, "[REDACTED_PHONE]")
+    .slice(0, 400);
+}
 
 export class BatchProcessingWorker {
   private readonly log: Logger | undefined;
@@ -114,6 +134,12 @@ export class BatchProcessingWorker {
       );
       return;
     }
+
+    let currentStage: "PARSING" | "STORING" | "SYNCING" | "FINALIZING" =
+      "PARSING";
+    let inProviderPhase = false;
+    let resolvedProvider: "BOLNA" | "SARVAM" =
+      existingBatch.provider === "SARVAM" ? "SARVAM" : "BOLNA";
 
     try {
       // ── STAGE 1: PARSE & VALIDATE ──────────────────────────────
@@ -173,6 +199,7 @@ export class BatchProcessingWorker {
           const existing = await this.batchRepo.findExistingPhones(
             campaignId,
             chunk,
+            batchId,
           );
           existing.forEach((p) => existingPhones.add(p));
         }
@@ -242,10 +269,20 @@ export class BatchProcessingWorker {
       await this.batchRepo.updateProgress(batchId, "PARSING", 30);
 
       // ── STAGE 2: STORE & REASSIGN LEADS ─────────────────────────
+      currentStage = "STORING";
       await this.batchRepo.updateProgress(batchId, "STORING", 35);
 
-      for (let i = 0; i < newLeads.length; i += CHUNK_SIZE) {
-        const chunk = newLeads.slice(i, i + CHUNK_SIZE);
+      const existingBatchPhones =
+        typeof this.batchRepo.findPhonesInBatch === "function"
+          ? await this.batchRepo.findPhonesInBatch(batchId)
+          : new Set<string>();
+      const leadsToInsert =
+        existingBatchPhones.size > 0
+          ? newLeads.filter((r) => !existingBatchPhones.has(r.phone))
+          : newLeads;
+
+      for (let i = 0; i < leadsToInsert.length; i += CHUNK_SIZE) {
+        const chunk = leadsToInsert.slice(i, i + CHUNK_SIZE);
         await this.batchRepo.createLeads(
           chunk.map((row) => ({
             name: row.name,
@@ -259,12 +296,15 @@ export class BatchProcessingWorker {
           })),
         );
 
-        const progress = 35 + Math.round((i / newLeads.length) * 15);
+        const progress = 35 + Math.round((i / leadsToInsert.length) * 15);
         await this.batchRepo.updateProgress(batchId, "STORING", progress);
       }
 
-      if (activePlan && activePlan.isTrial) {
-        await this.planRepo.incrementContactsUsed(tenantId, newLeads.length);
+      if (activePlan && activePlan.isTrial && leadsToInsert.length > 0) {
+        await this.planRepo.incrementContactsUsed(
+          tenantId,
+          leadsToInsert.length,
+        );
       }
 
       if (env.skipCrossBatchDedup) {
@@ -295,6 +335,7 @@ export class BatchProcessingWorker {
       await this.batchRepo.updateProgress(batchId, "STORING", 60);
 
       // ── STAGE 3: BOLNA SYNC ─────────────────────────────────────
+      currentStage = "SYNCING";
       await this.batchRepo.updateProgress(batchId, "SYNCING", 65);
 
       const campaign = await this.campaignRepo.findByIdWithRelations(
@@ -311,7 +352,10 @@ export class BatchProcessingWorker {
         return;
       }
 
+      resolvedProvider = campaign.provider === "SARVAM" ? "SARVAM" : "BOLNA";
+
       if (campaign.provider === "SARVAM") {
+        inProviderPhase = true;
         await this.processSarvamCohortSync({
           campaign,
           batchId,
@@ -324,6 +368,7 @@ export class BatchProcessingWorker {
           existingBatch,
           uploadStats: { totalRows: totalUploadedRows },
         });
+        inProviderPhase = false;
         return;
       }
 
@@ -409,6 +454,7 @@ export class BatchProcessingWorker {
         bolnaFileName,
       });
 
+      inProviderPhase = true;
       const bolnaResult = await this.bolnaProvider.createBatch(tenantId, {
         agentId: campaign.assistant.platformAgent.bolnaId,
         csvBuffer: transformedBuffer,
@@ -423,6 +469,7 @@ export class BatchProcessingWorker {
       await this.batchRepo.updateProgress(batchId, "SYNCING", 85);
 
       // ── STAGE 4: FINALIZE ──────────────────────────────────────
+      currentStage = "FINALIZING";
       await this.batchRepo.updateProgress(batchId, "FINALIZING", 90);
 
       let finalStatus: "CREATED" | "RUNNING" | "SCHEDULED" = "CREATED";
@@ -468,6 +515,7 @@ export class BatchProcessingWorker {
         localScheduledAt = targetScheduledDate ?? new Date();
         finalStatus = runImmediately ? "RUNNING" : "SCHEDULED";
       }
+      inProviderPhase = false;
 
       const finalCheck = await this.batchRepo.findById(
         tenantId,
@@ -552,28 +600,58 @@ export class BatchProcessingWorker {
       });
     } catch (err) {
       const technicalMessage = err instanceof Error ? err.message : String(err);
+      const attempt = job.attemptsMade + 1;
       const maxAttempts = job.opts.attempts ?? 3;
-      const isFinalAttempt = job.attemptsMade + 1 >= maxAttempts;
+      const isFinalAttempt = attempt >= maxAttempts;
+      const isProviderError =
+        inProviderPhase ||
+        (err instanceof AppError &&
+          (err.code.startsWith("SARVAM") || err.code.startsWith("BOLNA")));
+      const nonRetryable = isProviderError && isNonRetryableProviderError(err);
+      const willRetry = !nonRetryable && !isFinalAttempt;
 
       this.log?.error("Batch processing failed", err, {
         action: "batch.worker.error",
         batchId,
         tenantId,
         campaignId,
-        attempt: job.attemptsMade + 1,
+        provider: resolvedProvider,
+        stage: currentStage,
+        attempt,
         maxAttempts,
         isFinalAttempt,
+        nonRetryable,
         error: technicalMessage,
       });
 
-      // Mark FAILED on the final attempt before Bull gives up
-      if (isFinalAttempt) {
+      if (isProviderError) {
+        await this.publishBatchProviderFailed({
+          tenantId,
+          campaignId,
+          batchId,
+          provider: resolvedProvider,
+          stage: currentStage,
+          technicalMessage,
+          statusCode: err instanceof AppError ? err.statusCode : null,
+          errorCode: err instanceof AppError ? err.code : null,
+          attempt,
+          maxAttempts,
+          willRetry,
+        });
+      }
+
+      // Mark FAILED immediately on non-retryable 4xx provider errors or on final attempt
+      if (nonRetryable || isFinalAttempt) {
         await this.failBatch(
           tenantId,
           batchId,
           campaignId,
           technicalMessage,
         );
+      }
+
+      if (nonRetryable) {
+        return;
       }
 
       throw err;
@@ -854,11 +932,25 @@ export class BatchProcessingWorker {
     }
 
     if (cohortStatus === "failed") {
+      const technicalMessage = "Sarvam cohort processing failed at voice provider.";
+      await this.publishBatchProviderFailed({
+        tenantId,
+        campaignId,
+        batchId,
+        provider: "SARVAM",
+        stage: "SYNCING",
+        technicalMessage,
+        statusCode: null,
+        errorCode: "SARVAM_COHORT_FAILED",
+        attempt: 1,
+        maxAttempts: 1,
+        willRetry: false,
+      });
       await this.failBatch(
         tenantId,
         batchId,
         campaignId,
-        "Sarvam cohort processing failed at voice provider.",
+        technicalMessage,
       );
       return;
     }
@@ -1025,6 +1117,7 @@ export class BatchProcessingWorker {
         action: "batch.worker.failed",
         batchId,
         campaignId,
+        technicalError,
         userMessage,
       });
 
@@ -1088,6 +1181,30 @@ export class BatchProcessingWorker {
     }
   }
 
+  private async loadBatchNotificationContext(
+    tenantId: string,
+    campaignId: string,
+    batchId: string,
+  ) {
+    const [tenantNameResult, campaign, batch] = await Promise.all([
+      this.tenantNameRepo
+        ? this.tenantNameRepo.getNameById(tenantId).catch(() => null)
+        : Promise.resolve(null),
+      this.campaignRepo
+        .findByIdWithRelations(tenantId, campaignId)
+        .catch(() => null),
+      this.batchRepo
+        .findById(tenantId, campaignId, batchId)
+        .catch(() => null),
+    ]);
+
+    return {
+      tenantName: tenantNameResult ?? tenantId,
+      campaign,
+      batch,
+    };
+  }
+
   private async publishBatchFailed(input: {
     tenantId: string;
     batchId: string;
@@ -1095,19 +1212,12 @@ export class BatchProcessingWorker {
     failureReason: string;
   }): Promise<void> {
     try {
-      const [tenantNameResult, campaign, batch] = await Promise.all([
-        this.tenantNameRepo
-          ? this.tenantNameRepo
-              .getNameById(input.tenantId)
-              .catch(() => null)
-          : Promise.resolve(null),
-        this.campaignRepo
-          .findByIdWithRelations(input.tenantId, input.campaignId)
-          .catch(() => null),
-        this.batchRepo
-          .findById(input.tenantId, input.campaignId, input.batchId)
-          .catch(() => null),
-      ]);
+      const { tenantName, campaign, batch } =
+        await this.loadBatchNotificationContext(
+          input.tenantId,
+          input.campaignId,
+          input.batchId,
+        );
 
       const event: DiscordEvent = {
         eventId: `batch.failed:${input.batchId}:processing`,
@@ -1117,7 +1227,7 @@ export class BatchProcessingWorker {
         tenantId: input.tenantId,
         source: "kooi-backend",
         data: {
-          tenantName: tenantNameResult ?? input.tenantId,
+          tenantName,
           tenantId: input.tenantId,
           campaignId: input.campaignId,
           campaignName: campaign?.name || input.campaignId,
@@ -1135,6 +1245,84 @@ export class BatchProcessingWorker {
       await this.notifications.publish(event);
     } catch (error) {
       this.log?.error("failed to publish batch.failed event", error, {
+        action: "notification.publish_failed",
+        tenantId: input.tenantId,
+        campaignId: input.campaignId,
+        batchId: input.batchId,
+      });
+    }
+  }
+
+  /**
+   * Emits an operational `batch.provider_failed` alert with sanitized provider
+   * metadata (status code, error code, attempt info) so ops sees the real
+   * provider failure reason immediately without PII or raw URLs.
+   */
+  private async publishBatchProviderFailed(input: {
+    tenantId: string;
+    campaignId: string;
+    batchId: string;
+    provider: "BOLNA" | "SARVAM";
+    stage: "PARSING" | "STORING" | "SYNCING" | "FINALIZING";
+    technicalMessage: string;
+    statusCode: number | null;
+    errorCode: string | null;
+    attempt: number;
+    maxAttempts: number;
+    willRetry: boolean;
+  }): Promise<void> {
+    try {
+      const { tenantName, campaign, batch } =
+        await this.loadBatchNotificationContext(
+          input.tenantId,
+          input.campaignId,
+          input.batchId,
+        );
+
+      const resolvedProvider: "BOLNA" | "SARVAM" =
+        campaign?.provider === "SARVAM" ||
+        batch?.provider === "SARVAM" ||
+        input.provider === "SARVAM"
+          ? "SARVAM"
+          : "BOLNA";
+
+      const event: DiscordEvent = {
+        eventId: `batch.provider_failed:${input.batchId}:attempt-${input.attempt}`,
+        eventType: "batch.provider_failed",
+        eventVersion: 1,
+        occurredAt: new Date().toISOString(),
+        tenantId: input.tenantId,
+        source: "kooi-backend",
+        data: {
+          tenantName,
+          tenantId: input.tenantId,
+          campaignId: input.campaignId,
+          campaignName: campaign?.name || input.campaignId,
+          batchId: input.batchId,
+          batchName: batch?.name || input.batchId,
+          provider: resolvedProvider,
+          stage: input.stage,
+          statusCode: input.statusCode,
+          errorCode: input.errorCode,
+          providerError: sanitizeProviderErrorForNotification(
+            input.technicalMessage,
+          ),
+          attempt: input.attempt,
+          maxAttempts: input.maxAttempts,
+          willRetry: input.willRetry,
+          ...(resolvedProvider === "SARVAM"
+            ? {
+                sarvamAgentId: campaign?.sarvamAgentId ?? null,
+                sarvamCampaignId: campaign?.sarvamCampaignId ?? null,
+              }
+            : {}),
+          dashboardPath: `/campaigns/${input.campaignId}/batches`,
+        },
+      };
+
+      await this.notifications.publish(event);
+    } catch (error) {
+      this.log?.error("failed to publish batch.provider_failed event", error, {
         action: "notification.publish_failed",
         tenantId: input.tenantId,
         campaignId: input.campaignId,

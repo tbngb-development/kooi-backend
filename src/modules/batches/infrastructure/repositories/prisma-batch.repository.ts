@@ -628,11 +628,26 @@ export class PrismaBatchRepository implements BatchRepository {
   async findExistingPhones(
     campaignId: string,
     phones: string[],
+    excludeBatchId?: string,
   ): Promise<Set<string>> {
     if (phones.length === 0) return new Set();
 
     const existing = await prisma.lead.findMany({
-      where: { campaignId, phone: { in: phones } },
+      where: {
+        campaignId,
+        isDeleted: false,
+        phone: { in: phones },
+        ...(excludeBatchId ? { batchId: { not: excludeBatchId } } : {}),
+      },
+      select: { phone: true },
+    });
+
+    return new Set(existing.map((l) => l.phone));
+  }
+
+  async findPhonesInBatch(batchId: string): Promise<Set<string>> {
+    const existing = await prisma.lead.findMany({
+      where: { batchId, isDeleted: false },
       select: { phone: true },
     });
 

@@ -104,13 +104,13 @@ const normalizeRow = (row: Record<string, unknown>): LeadRow => {
   const rawPhone = findValueByAliases(row, PHONE_ALIASES);
 
   return {
+    ...Object.fromEntries(
+      Object.entries(row).map(([k, v]) => [k, str(v) ?? null]),
+    ),
     name: cleanCustomerName(str(rawName)),
     phone: sanitizePhone(str(rawPhone) ?? ""),
     email: str(row["email"] ?? row["email_address"] ?? row["email address"]),
     company: str(row["company"] ?? row["company_name"] ?? row["company name"]),
-    ...Object.fromEntries(
-      Object.entries(row).map(([k, v]) => [k, str(v) ?? null]),
-    ),
   };
 };
 
