@@ -11,7 +11,8 @@ import { paisaToRupeesFixed } from "../../../../utils/money";
 
 export interface TelephonyRentalTemplateInput {
   tenantName: string;
-  connectionId: string;
+  connectionId?: string;
+  resourceLabel?: string;
   agentPhoneNumber: string;
   amountPaisa: number;
   cashBalanceAfterPaisa: number;
@@ -23,7 +24,8 @@ export interface TelephonyRentalTemplateInput {
 
 export interface TelephonyRentalDunningSuspendedTemplateInput {
   tenantName: string;
-  connectionId: string;
+  connectionId?: string;
+  resourceLabel?: string;
   agentPhoneNumber: string;
   monthlyRentalPaisa: number;
   cashBalancePaisa: number;
@@ -73,7 +75,7 @@ export function telephonyRentalEmailHtml(
       <table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%"
              style="background-color:${COLORS.surface};">
         ${keyValueRow("Organization", p.tenantName)}
-        ${keyValueRow("Connection ID", `<code>${p.connectionId}</code>`)}
+        ${p.connectionId ? keyValueRow(p.resourceLabel ?? "Connection ID", `<code>${p.connectionId}</code>`) : ""}
         ${keyValueRow("Phone Number", p.agentPhoneNumber)}
         ${keyValueRow("Billing Date", formatIstDate(p.billedAt))}
         ${keyValueRow("Next Due Date", formatIstDate(p.nextDueDate))}
@@ -128,7 +130,7 @@ export function telephonyRentalDunningSuspendedEmailHtml(
       <table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%"
              style="background-color:${COLORS.surface};">
         ${keyValueRow("Organization", p.tenantName)}
-        ${keyValueRow("Connection ID", `<code>${p.connectionId}</code>`)}
+        ${p.connectionId ? keyValueRow(p.resourceLabel ?? "Connection ID", `<code>${p.connectionId}</code>`) : ""}
         ${keyValueRow("Phone Number", p.agentPhoneNumber)}
         ${keyValueRow("Monthly Rental", `₹${rental}`)}
         ${keyValueRow("Unpaid Cycles", `${p.consecutiveUnpaidCycles}`)}

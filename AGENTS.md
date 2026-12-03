@@ -687,6 +687,7 @@ The system runs persistent background workers and schedulers initialized in `src
 | **`agentClone`**           | Cron / Event-driven                               | `agent-clone.worker.ts`              | Clones platform agents into a tenant's workspace during dedicated key assignment or workspace migration.                                     |
 | **`bonusExpiry`**          | Daily Cron (`0 0 * * *`)                          | `bonus-expiry.scheduler.ts`          | Sweeps database for wallets whose `bonusExpiresAt` has passed, setting `bonusBalance = 0` and recording `BONUS_EXPIRY` ledger entries.       |
 | **`telephonyRental`**      | Every 15m Cron (`*/15 * * * *`, IST, env-gated)   | `telephony-rental.scheduler.ts`      | Debits monthly rentals (`CASH_ONLY`, `TELEPHONY_RENTAL`) for due Sarvam telephony connections, with bounded catch-up and dunning suspension. |
+| **`phoneNumberRental`**    | Every 15m Cron (`*/15 * * * *`, IST, env-gated)   | `phone-number-rental.scheduler.ts`   | Debits monthly rentals (`CASH_ONLY`, `TELEPHONY_RENTAL`) for due assigned `PhoneNumber` lines (Bolna/etc.), with catch-up & dunning.         |
 | **`refreshTokenCleanup`**  | Daily Cron (`0 3 * * *`)                          | `refresh-token-cleanup.scheduler.ts` | Purges expired or revoked tokens from the `RefreshToken` table.                                                                              |
 
 ---

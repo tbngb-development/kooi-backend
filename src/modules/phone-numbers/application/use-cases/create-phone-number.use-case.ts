@@ -11,10 +11,13 @@ import {
 } from "../../../../shared/errors";
 import type { Logger } from "../../../../shared/logging/logger.interface";
 
+import type { ChargePhoneNumberRentalsUseCase } from "./charge-phone-number-rentals.use-case";
+
 export class CreatePhoneNumberUseCase {
   constructor(
     private readonly repo: IPhoneNumberRepository,
     private readonly logger?: Logger,
+    private readonly chargeRentals?: ChargePhoneNumberRentalsUseCase,
   ) {}
 
   async execute(dto: CreatePhoneNumberDto): Promise<PhoneNumberDetailDto> {
@@ -71,6 +74,19 @@ export class CreatePhoneNumberUseCase {
       tenantId: created.tenantId ?? undefined,
       provider: created.provider,
     });
+
+    if (
+      this.chargeRentals &&
+      created.tenantId &&
+      created.status === "ACTIVE" &&
+      created.monthlyRentalPaisa > 0
+    ) {
+      const charged = await this.chargeRentals.chargeSingleIfDue({
+        phoneNumberId: created.id,
+        tenantId: created.tenantId,
+      });
+      if (charged) return charged;
+    }
 
     return created;
   }

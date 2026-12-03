@@ -1394,6 +1394,15 @@ model PhoneNumber {
   tenantId    String?
   assistantId String?
 
+  monthlyRentalPaisa       Int       @default(0)
+  billingAnchorDay         Int?
+  billingCycleCount        Int       @default(0)
+  consecutiveUnpaidCycles  Int       @default(0)
+  billingPausedAt          DateTime?
+  suspendedForNonPaymentAt DateTime?
+  nextDueDate              DateTime?
+  lastBilledAt             DateTime?
+
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
@@ -1404,6 +1413,7 @@ model PhoneNumber {
   @@index([tenantId])
   @@index([assistantId])
   @@index([status])
+  @@index([status, tenantId, nextDueDate])
 }
 
 enum TelephonyProvider {

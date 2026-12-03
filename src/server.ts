@@ -32,6 +32,7 @@ const server = app.listen(env.port, () => {
     container.calls.schedulers.sarvamRecording?.start();
     if (env.sarvam.telephonyRentalSchedulerEnabled) {
       container.sarvamAgents.schedulers.telephonyRental.start();
+      container.phoneNumbers.schedulers.phoneNumberRental?.start();
     } else {
       logger.info("Telephony rental scheduler disabled by environment config", {
         action: "scheduler.disabled",
@@ -62,6 +63,7 @@ function gracefulShutdown(signal: string): void {
   void container.teamInvitations.workers.invitationEmail.stop();
   container.calls.schedulers.sarvamRecording?.stop();
   container.sarvamAgents.schedulers.telephonyRental.stop();
+  container.phoneNumbers.schedulers.phoneNumberRental?.stop();
   container.discordOutboxRelay.stop();
   container.emailOutboxRelay.stop();
   server.close(async () => {
