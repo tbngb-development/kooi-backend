@@ -186,11 +186,13 @@ describe("Campaign Voice Provider Snapshotting & Immutability", () => {
         mockEncryptionService as any,
       );
 
+      const startTimestamp = new Date(Date.now() + 60 * 60 * 1000).toISOString();
+      const endTimestamp = new Date(Date.now() + 10 * 24 * 60 * 60 * 1000).toISOString();
       const campaign = await customUseCase.execute(tenantId, {
         name: "Sarvam Campaign",
         sarvamAgentId: "sarvam-agent-1",
-        startTimestamp: "2026-05-01T09:00:00.000Z",
-        endTimestamp: "2026-05-10T18:00:00.000Z",
+        startTimestamp,
+        endTimestamp,
         allowedSchedule: {
           allowed_start_time: "09:00",
           allowed_end_time: "18:00",

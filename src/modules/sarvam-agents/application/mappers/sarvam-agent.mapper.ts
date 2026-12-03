@@ -210,15 +210,49 @@ export class SarvamAgentMapper {
       }
     }
     if (!obj) return undefined;
+
+    const timeRegex = /^([01]\d|2[0-3]):([0-5]\d)$/;
+    const validDays = new Set([
+      "Monday",
+      "Tuesday",
+      "Wednesday",
+      "Thursday",
+      "Friday",
+      "Saturday",
+      "Sunday",
+    ]);
+
+    if (
+      typeof obj.allowed_start_time !== "string" ||
+      !timeRegex.test(obj.allowed_start_time) ||
+      typeof obj.allowed_end_time !== "string" ||
+      !timeRegex.test(obj.allowed_end_time) ||
+      !Array.isArray(obj.allowed_days) ||
+      obj.allowed_days.length === 0
+    ) {
+      return undefined;
+    }
+
+    const days = obj.allowed_days.map((d) => String(d));
+    if (days.some((d) => !validDays.has(d))) {
+      return undefined;
+    }
+
+    const rawTimezone =
+      typeof obj.timezone === "string" && obj.timezone.trim().length > 0
+        ? obj.timezone.trim()
+        : "Asia/Kolkata";
+    try {
+      new Intl.DateTimeFormat("en-US", { timeZone: rawTimezone });
+    } catch {
+      return undefined;
+    }
+
     return {
-      allowed_start_time:
-        typeof obj.allowed_start_time === "string" ? obj.allowed_start_time : "09:30",
-      allowed_end_time:
-        typeof obj.allowed_end_time === "string" ? obj.allowed_end_time : "18:30",
-      allowed_days: Array.isArray(obj.allowed_days)
-        ? obj.allowed_days.map((d) => String(d))
-        : ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"],
-      timezone: typeof obj.timezone === "string" ? obj.timezone : "Asia/Kolkata",
+      allowed_start_time: obj.allowed_start_time,
+      allowed_end_time: obj.allowed_end_time,
+      allowed_days: days,
+      timezone: rawTimezone,
     };
   }
 

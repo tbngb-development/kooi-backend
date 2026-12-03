@@ -15,6 +15,8 @@ import type { ISarvamApiKeyEncryptionService } from "../../sarvam-api-keys/appli
 import type { FileStorageProvider } from "../../../shared/config/external/storage/file-storage.interface";
 import type { TenantNameRepository } from "../application/interfaces/tenant-name-repository.interface";
 import { BatchProcessingWorker } from "../infrastructure/jobs/batch-processing.worker";
+import { toUserFriendlyError } from "../domain/rules/batch-error-messages";
+import { AppError } from "../../../shared/errors/app.error";
 
 vi.mock("axios");
 vi.mock("../../../shared/utils/tenant-freeze.guard", () => ({
@@ -403,5 +405,124 @@ describe("BatchProcessingWorker lifecycle notifications", () => {
     expect(campaignRepo.reopenCampaignForNewBatch).not.toHaveBeenCalled();
     expect(batchRepo.updateProcessingError).toHaveBeenCalled();
     expect(publishedEvent()).toMatchObject({ eventType: "batch.failed" });
+  });
+
+  it("publishes batch.provider_failed with sanitized error and Sarvam IDs on Sarvam 422 failure", async () => {
+    const sarvamCampaign = {
+      ...bolnaCampaign,
+      provider: "SARVAM",
+      sarvamAgentId: "agent-sarvam-1",
+      sarvamCampaignId: "sarvam-camp-1",
+    } as any;
+    vi.mocked(campaignRepo.findByIdWithRelations).mockResolvedValue(
+      sarvamCampaign,
+    );
+    vi.mocked(campaignRepo).findSarvamAgentWithApiKey = vi
+      .fn()
+      .mockResolvedValue({
+        id: "agent-sarvam-1",
+        agentVariables: [
+          {
+            key: "customer_name",
+            defaultValue: "",
+            isTenantVisible: true,
+            isTenantEditable: true,
+          },
+        ],
+        apiKey: {
+          organizationId: "org-1",
+          workspaceId: "ws-1",
+          apiKeyEncrypted: "encrypted-key",
+        },
+        overrides: [],
+      }) as any;
+
+    const sarvamClient = {
+      uploadCohort: vi
+        .fn()
+        .mockRejectedValueOnce(
+          new AppError(
+            422,
+            "Failed to upload cohort to Sarvam AI at https://apps.sarvam.ai/secret for +919876543210: app_variables mismatch",
+            "SARVAM_COHORT_API_ERROR",
+          ),
+        ),
+      getCohort: vi.fn(),
+    } as unknown as ISarvamCohortClient;
+    const sarvamEncryption = {
+      decrypt: vi.fn().mockReturnValue("decrypted-key"),
+    } as unknown as ISarvamApiKeyEncryptionService;
+
+    const worker = new BatchProcessingWorker(
+      batchRepo,
+      campaignRepo,
+      planRepo,
+      bolnaProvider,
+      phoneNumberRepo,
+      sarvamClient,
+      sarvamEncryption,
+      storage,
+      makeLogger(),
+      tenantNameRepo,
+      publisher,
+    );
+
+    await worker.process(makeJob());
+
+    expect(publisher.publish).toHaveBeenCalledTimes(2);
+    const events = vi
+      .mocked(publisher.publish)
+      .mock.calls.map((c) => c[0]);
+
+    const providerFailed = events.find(
+      (e) => e.eventType === "batch.provider_failed",
+    );
+    const batchFailed = events.find((e) => e.eventType === "batch.failed");
+
+    expect(providerFailed).toMatchObject({
+      eventId: "batch.provider_failed:batch-1:attempt-1",
+      eventType: "batch.provider_failed",
+      eventVersion: 1,
+      tenantId,
+      source: "kooi-backend",
+      data: {
+        tenantName: "Acme Motors",
+        provider: "SARVAM",
+        stage: "SYNCING",
+        statusCode: 422,
+        errorCode: "SARVAM_COHORT_API_ERROR",
+        attempt: 1,
+        maxAttempts: 3,
+        willRetry: false,
+        sarvamAgentId: "agent-sarvam-1",
+        sarvamCampaignId: "sarvam-camp-1",
+        dashboardPath,
+      },
+    });
+    expect(String(providerFailed?.data.providerError)).not.toContain(
+      "+919876543210",
+    );
+    expect(String(providerFailed?.data.providerError)).not.toContain(
+      "https://apps.sarvam.ai",
+    );
+    expect(batchFailed).toBeDefined();
+  });
+
+  it("maps Sarvam errors accurately and avoids false duplicate classification on 'allowed'/'call'", () => {
+    expect(
+      toUserFriendlyError(
+        "Failed to upload cohort to Sarvam AI: duplicate cohort name not allowed",
+      ),
+    ).toBe(
+      "Failed to sync leads with the voice provider (Sarvam). Please verify agent variables and configuration or contact support.",
+    );
+
+    expect(
+      toUserFriendlyError(
+        "All 5 lead(s) are duplicates of existing leads in this campaign.",
+      ),
+    ).toBe(
+      "All leads in your file have already been added to this campaign. Please upload a file with new leads.",
+    );
   });
 });

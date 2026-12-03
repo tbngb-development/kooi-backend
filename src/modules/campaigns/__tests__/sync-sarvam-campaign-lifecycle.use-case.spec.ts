@@ -469,4 +469,57 @@ describe("SyncSarvamCampaignLifecycleUseCase", () => {
       "STOPPED",
     );
   });
+
+  it("transitions due SCHEDULED batches to RUNNING when a SCHEDULED campaign becomes active", async () => {
+    const scheduledCampaign: ActiveSarvamCampaignRecord = {
+      id: "camp-scheduled-start",
+      tenantId: "tenant-1",
+      sarvamCampaignId: "srv-camp-sched-start",
+      sarvamAgentId: "agent-1",
+      status: "SCHEDULED",
+      sarvamStatus: "scheduled",
+    };
+
+    mockCampaignRepo.findActiveSarvamCampaigns!.mockResolvedValue([scheduledCampaign]);
+    mockCampaignRepo.findSarvamAgentWithApiKey!.mockResolvedValue({
+      id: "agent-1",
+      name: "Test Agent",
+      appId: "app-1",
+      apiKey: {
+        id: "key-1",
+        organizationId: "org-1",
+        workspaceId: "ws-1",
+        apiKeyEncrypted: "encrypted-key",
+      },
+    } as any);
+
+    mockSarvamClient.getCampaign!.mockResolvedValue({
+      campaign_id: "srv-camp-sched-start",
+      name: "Scheduled Campaign",
+      status: "active",
+      app_id: "app-1",
+      created_at: new Date().toISOString(),
+      updated_at: new Date().toISOString(),
+    });
+
+    mockBatchRepo.list = vi.fn().mockResolvedValue([
+      { id: "batch-due", status: "SCHEDULED", scheduledAt: new Date(Date.now() - 5000) },
+      { id: "batch-future", status: "SCHEDULED", scheduledAt: new Date(Date.now() + 3600000) },
+      { id: "batch-created", status: "CREATED", scheduledAt: null },
+    ]);
+    mockBatchRepo.update = vi.fn().mockResolvedValue({});
+
+    const result = await useCase.execute();
+
+    expect(result.updatedCount).toBe(1);
+    expect(mockCampaignRepo.updateSarvamStatus).toHaveBeenCalledWith(
+      "camp-scheduled-start",
+      "active",
+      "RUNNING",
+      undefined,
+    );
+    expect(mockBatchRepo.update).toHaveBeenCalledTimes(1);
+    expect(mockBatchRepo.update).toHaveBeenCalledWith("batch-due", { status: "RUNNING" });
+    expect(mockBatchRepo.recalculateCampaignStats).toHaveBeenCalledWith("camp-scheduled-start");
+  });
 });

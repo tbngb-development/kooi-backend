@@ -34,7 +34,7 @@ export const env = {
 
   redis: {
     url: process.env.REDIS_URL || "redis://localhost:6379",
-    prefix: process.env.REDIS_PREFIX || `{${process.env.nodeEnv}}`,
+    prefix: process.env.REDIS_PREFIX || `{${process.env.NODE_ENV || "development"}}`,
   },
 
   cors: {

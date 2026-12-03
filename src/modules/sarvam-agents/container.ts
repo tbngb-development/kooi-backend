@@ -2,6 +2,10 @@ import type { ISarvamApiKeyRepository } from "../sarvam-api-keys/application/int
 import type { AuthenticateMiddleware } from "../../shared/middleware/authenticate";
 import type { AuthorizeMiddleware } from "../../shared/middleware/authorize";
 import type { Logger } from "../../shared/logging/logger.interface";
+import {
+  type IDiscordEventsPublisher,
+  noopDiscordEventsPublisher,
+} from "../../shared/config/external/notifications/discordevents-publisher";
 import { PrismaSarvamAgentRepository } from "./infrastructure/repositories/prisma-sarvam-agent.repository";
 import { PrismaSarvamAgentOverrideRepository } from "./infrastructure/repositories/prisma-sarvam-agent-override.repository";
 import { SarvamAgentMapper } from "./application/mappers/sarvam-agent.mapper";
@@ -26,6 +30,7 @@ export interface SarvamAgentModuleConfig {
   authenticate: AuthenticateMiddleware;
   authorize: AuthorizeMiddleware;
   logger?: Logger;
+  eventPublisher?: IDiscordEventsPublisher;
 }
 
 export interface SarvamAgentModule {
@@ -58,6 +63,7 @@ export function buildSarvamAgentModule(
     config.sarvamApiKeyRepository,
     mapper,
     config.logger,
+    config.eventPublisher ?? noopDiscordEventsPublisher,
   );
   const archiveUseCase = new ArchiveSarvamAgentUseCase(
     repository,

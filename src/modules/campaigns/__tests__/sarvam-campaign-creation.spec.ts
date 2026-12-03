@@ -77,13 +77,19 @@ describe("Sarvam Campaign Creation Suite (Phase 1)", () => {
     },
   };
 
+  const futureStart = (offsetMinutes = 60) =>
+    new Date(Date.now() + offsetMinutes * 60 * 1000).toISOString();
+  const futureEnd = (startIso: string, days = 14) =>
+    new Date(new Date(startIso).getTime() + days * 24 * 60 * 60 * 1000).toISOString();
+
   describe("Schema Validation (createCampaignSchema)", () => {
     it("should accept valid Sarvam campaign payload", () => {
+      const startTimestamp = futureStart();
       const payload = {
         name: "Sarvam Support Campaign",
         sarvamAgentId: validAgentId,
-        startTimestamp: "2026-05-01T09:00:00.000Z",
-        endTimestamp: "2026-05-15T18:00:00.000Z",
+        startTimestamp,
+        endTimestamp: futureEnd(startTimestamp),
         allowedSchedule: validSchedule,
       };
 
@@ -116,20 +122,38 @@ describe("Sarvam Campaign Creation Suite (Phase 1)", () => {
     });
 
     it("should accept Sarvam payload without allowedSchedule", () => {
+      const startTimestamp = futureStart();
       const payload = {
         name: "Sarvam Campaign Without Tenant Schedule",
         sarvamAgentId: validAgentId,
-        startTimestamp: "2026-05-01T09:00:00.000Z",
-        endTimestamp: "2026-05-15T18:00:00.000Z",
+        startTimestamp,
+        endTimestamp: futureEnd(startTimestamp),
       };
 
       const result = createCampaignSchema.safeParse(payload);
       expect(result.success).toBe(true);
     });
 
-    
+    it("should reject Sarvam payload with startTimestamp in the past", () => {
+      const pastStart = new Date(Date.now() - 60_000).toISOString();
+      const payload = {
+        name: "Past Start Campaign",
+        sarvamAgentId: validAgentId,
+        startTimestamp: pastStart,
+        endTimestamp: futureEnd(pastStart, 5),
+      };
+
+      const result = createCampaignSchema.safeParse(payload);
+      expect(result.success).toBe(false);
+      expect(
+        result.error?.issues.some((i) =>
+          i.message.includes("startTimestamp cannot be in the past"),
+        ),
+      ).toBe(true);
+    });
+
     it("should accept Sarvam payload with duration up to 90 days", () => {
-      const start = new Date("2026-05-01T09:00:00.000Z");
+      const start = new Date(futureStart());
       const end = new Date(start.getTime() + 90 * 24 * 60 * 60 * 1000);
       const payload = {
         name: "90 Days Campaign",
@@ -143,7 +167,7 @@ describe("Sarvam Campaign Creation Suite (Phase 1)", () => {
     });
 
     it("should reject Sarvam payload where duration exceeds 90 days", () => {
-      const start = new Date("2026-05-01T09:00:00.000Z");
+      const start = new Date(futureStart());
       const end = new Date(start.getTime() + 91 * 24 * 60 * 60 * 1000);
       const payload = {
         name: "Excessive Duration Campaign",
@@ -162,11 +186,13 @@ describe("Sarvam Campaign Creation Suite (Phase 1)", () => {
     });
 
     it("should reject Sarvam payload where endTimestamp is before startTimestamp", () => {
+      const startTimestamp = futureStart(120);
+      const endTimestamp = futureStart(60);
       const payload = {
         name: "Inverted Schedule Campaign",
         sarvamAgentId: validAgentId,
-        startTimestamp: "2026-05-15T18:00:00.000Z",
-        endTimestamp: "2026-05-01T09:00:00.000Z",
+        startTimestamp,
+        endTimestamp,
         allowedSchedule: validSchedule,
       };
 
@@ -180,11 +206,12 @@ describe("Sarvam Campaign Creation Suite (Phase 1)", () => {
     });
 
     it("should reject invalid time format in allowedSchedule", () => {
+      const startTimestamp = futureStart();
       const payload = {
         name: "Bad Schedule Campaign",
         sarvamAgentId: validAgentId,
-        startTimestamp: "2026-05-01T09:00:00.000Z",
-        endTimestamp: "2026-05-15T18:00:00.000Z",
+        startTimestamp,
+        endTimestamp: futureEnd(startTimestamp),
         allowedSchedule: {
           ...validSchedule,
           allowed_start_time: "25:00", // invalid hour
@@ -293,11 +320,13 @@ describe("Sarvam Campaign Creation Suite (Phase 1)", () => {
     });
 
     it("should create Sarvam campaign first externally and persist locally with DRAFT status", async () => {
+      const startTimestamp = futureStart();
+      const endTimestamp = futureEnd(startTimestamp);
       const result = await useCase.execute(tenantId, {
         name: "Sarvam Support Campaign",
         sarvamAgentId: validAgentId,
-        startTimestamp: "2026-05-01T09:00:00.000Z",
-        endTimestamp: "2026-05-15T18:00:00.000Z",
+        startTimestamp,
+        endTimestamp,
         allowedSchedule: validSchedule,
       });
 
@@ -313,8 +342,8 @@ describe("Sarvam Campaign Creation Suite (Phase 1)", () => {
         "decrypted-api-key-test",
         expect.objectContaining({
           name: "Sarvam Support Campaign",
-          start_timestamp: "2026-05-01T09:00:00.000Z",
-          end_timestamp: "2026-05-15T18:00:00.000Z",
+          start_timestamp: startTimestamp,
+          end_timestamp: endTimestamp,
           app_config: expect.objectContaining({
             app_id: "sarvam-app-999",
             app_version: 1,
@@ -351,13 +380,14 @@ describe("Sarvam Campaign Creation Suite (Phase 1)", () => {
         .fn()
         .mockRejectedValue(new Error("Sarvam 422: Invalid connection_id"));
 
+      const startTimestamp = futureStart();
       let thrownError: any;
       try {
         await useCase.execute(tenantId, {
           name: "Failing Campaign",
           sarvamAgentId: validAgentId,
-          startTimestamp: "2026-05-01T09:00:00.000Z",
-          endTimestamp: "2026-05-15T18:00:00.000Z",
+          startTimestamp,
+          endTimestamp: futureEnd(startTimestamp),
           allowedSchedule: validSchedule,
         });
       } catch (err) {
@@ -378,13 +408,14 @@ describe("Sarvam Campaign Creation Suite (Phase 1)", () => {
     it("should trigger compensating cancellation of external campaign when local DB persistence fails", async () => {
       mockCampaignRepo.create = vi.fn().mockRejectedValue(new Error("Database connection pool exhausted"));
 
+      const startTimestamp = futureStart();
       let thrownError: any;
       try {
         await useCase.execute(tenantId, {
           name: "DB Failure Campaign",
           sarvamAgentId: validAgentId,
-          startTimestamp: "2026-05-01T09:00:00.000Z",
-          endTimestamp: "2026-05-15T18:00:00.000Z",
+          startTimestamp,
+          endTimestamp: futureEnd(startTimestamp),
           allowedSchedule: validSchedule,
         });
       } catch (err) {
@@ -406,11 +437,12 @@ describe("Sarvam Campaign Creation Suite (Phase 1)", () => {
     });
 
     it("should reject if sarvamAgentId is missing for SARVAM provider", async () => {
+      const startTimestamp = futureStart();
       await expect(
         useCase.execute(tenantId, {
           name: "Missing Sarvam Agent",
-          startTimestamp: "2026-05-01T09:00:00.000Z",
-          endTimestamp: "2026-05-15T18:00:00.000Z",
+          startTimestamp,
+          endTimestamp: futureEnd(startTimestamp),
           allowedSchedule: validSchedule,
         } as any),
       ).rejects.toThrow(CampaignSarvamAgentRequiredError);
@@ -434,12 +466,13 @@ describe("Sarvam Campaign Creation Suite (Phase 1)", () => {
         .fn()
         .mockResolvedValue(null);
 
+      const startTimestamp = futureStart();
       await expect(
         useCase.execute(tenantId, {
           name: "Unassigned Agent Campaign",
           sarvamAgentId: validAgentId,
-          startTimestamp: "2026-05-01T09:00:00.000Z",
-          endTimestamp: "2026-05-15T18:00:00.000Z",
+          startTimestamp,
+          endTimestamp: futureEnd(startTimestamp),
           allowedSchedule: validSchedule,
         }),
       ).rejects.toThrow(CampaignSarvamAgentNotFoundError);
@@ -495,12 +528,13 @@ describe("Sarvam Campaign Creation Suite (Phase 1)", () => {
       };
       mockCampaignRepo.findSarvamAgentWithApiKey = vi.fn().mockResolvedValue(agentWithRequired);
 
+      const startTimestamp = futureStart();
       await expect(
         useCase.execute(tenantId, {
           name: "Campaign with missing required var",
           sarvamAgentId: validAgentId,
-          startTimestamp: "2026-05-01T09:00:00.000Z",
-          endTimestamp: "2026-05-15T18:00:00.000Z",
+          startTimestamp,
+          endTimestamp: futureEnd(startTimestamp),
           allowedSchedule: validSchedule,
           variables: {},
         }),
@@ -529,11 +563,12 @@ describe("Sarvam Campaign Creation Suite (Phase 1)", () => {
       };
       mockCampaignRepo.findSarvamAgentWithApiKey = vi.fn().mockResolvedValue(agentWithRequired);
 
+      const startTimestamp = futureStart();
       const campaign = await useCase.execute(tenantId, {
         name: "Campaign with valid required var",
         sarvamAgentId: validAgentId,
-        startTimestamp: "2026-05-01T09:00:00.000Z",
-        endTimestamp: "2026-05-15T18:00:00.000Z",
+        startTimestamp,
+        endTimestamp: futureEnd(startTimestamp),
         allowedSchedule: validSchedule,
         variables: {
           company_name: "Acme SuperCorp",
@@ -552,11 +587,12 @@ describe("Sarvam Campaign Creation Suite (Phase 1)", () => {
     });
 
     it("should successfully create Sarvam campaign using agent allowedSchedule when tenant does not supply allowedSchedule", async () => {
+      const startTimestamp = futureStart();
       const campaign = await useCase.execute(tenantId, {
         name: "Campaign with agent allowedSchedule",
         sarvamAgentId: validAgentId,
-        startTimestamp: "2026-05-01T09:00:00.000Z",
-        endTimestamp: "2026-05-15T18:00:00.000Z",
+        startTimestamp,
+        endTimestamp: futureEnd(startTimestamp),
       });
 
       expect(mockSarvamClient.createCampaign).toHaveBeenCalledWith(
@@ -588,8 +624,79 @@ describe("Sarvam Campaign Creation Suite (Phase 1)", () => {
       ).rejects.toThrow(CampaignScheduleRequiredError);
     });
 
+    it("should reject campaign creation if sarvam agent has malformed allowedSchedule", async () => {
+      mockCampaignRepo.findSarvamAgentWithApiKey = vi.fn().mockResolvedValue({
+        ...sampleSarvamAgent,
+        allowedSchedule: { allowed_start_time: "25:99" },
+      });
+
+      await expect(
+        useCase.execute(tenantId, {
+          name: "Campaign with malformed agent schedule",
+          sarvamAgentId: validAgentId,
+        }),
+      ).rejects.toThrow(CampaignScheduleRequiredError);
+    });
+
+    it("should reject campaign creation if startTimestamp is in the past", async () => {
+      const pastStart = new Date(Date.now() - 60_000).toISOString();
+
+      await expect(
+        useCase.execute(tenantId, {
+          name: "Past Start Campaign",
+          sarvamAgentId: validAgentId,
+          startTimestamp: pastStart,
+        }),
+      ).rejects.toThrow(
+        new CampaignScheduleRequiredError("startTimestamp cannot be in the past"),
+      );
+    });
+
+    it("should default startTimestamp to now + 3m and endTimestamp to start + 90d when both omitted", async () => {
+      const before = Date.now();
+      await useCase.execute(tenantId, {
+        name: "Default Start And End Campaign",
+        sarvamAgentId: validAgentId,
+      });
+      const after = Date.now();
+
+      const sentPayload = (mockSarvamClient.createCampaign as any).mock.calls[0][3];
+      const sentStartMs = new Date(sentPayload.start_timestamp).getTime();
+      const sentEndMs = new Date(sentPayload.end_timestamp).getTime();
+
+      expect(sentStartMs).toBeGreaterThanOrEqual(before + 3 * 60 * 1000);
+      expect(sentStartMs).toBeLessThanOrEqual(after + 3 * 60 * 1000);
+      expect(sentEndMs - sentStartMs).toBe(90 * 24 * 60 * 60 * 1000);
+    });
+
+    it("should reject endTimestamp without startTimestamp when endTimestamp is before defaulted start (+3m) or exceeds 90 days", async () => {
+      const tooSoonEnd = new Date(Date.now() + 60_000).toISOString();
+      await expect(
+        useCase.execute(tenantId, {
+          name: "Too Soon End Campaign",
+          sarvamAgentId: validAgentId,
+          endTimestamp: tooSoonEnd,
+        }),
+      ).rejects.toThrow(
+        new CampaignScheduleRequiredError("endTimestamp must be after startTimestamp"),
+      );
+
+      const tooFarEnd = new Date(Date.now() + 92 * 24 * 60 * 60 * 1000).toISOString();
+      await expect(
+        useCase.execute(tenantId, {
+          name: "Too Far End Campaign",
+          sarvamAgentId: validAgentId,
+          endTimestamp: tooFarEnd,
+        }),
+      ).rejects.toThrow(
+        new CampaignScheduleRequiredError(
+          "Campaign duration cannot exceed 90 days from start date",
+        ),
+      );
+    });
+
     it("should reject campaign creation if campaign duration exceeds 90 days", async () => {
-      const start = new Date("2026-05-01T09:00:00.000Z");
+      const start = new Date(futureStart());
       const end = new Date(start.getTime() + 91 * 24 * 60 * 60 * 1000);
 
       await expect(
@@ -607,7 +714,7 @@ describe("Sarvam Campaign Creation Suite (Phase 1)", () => {
     });
 
     it("should default campaign end date to 90 days from start date when omitted", async () => {
-      const start = new Date("2026-05-01T09:00:00.000Z");
+      const start = new Date(futureStart());
       const expectedEnd = new Date(start.getTime() + 90 * 24 * 60 * 60 * 1000);
 
       await useCase.execute(tenantId, {

@@ -1,5 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { BatchProcessingWorker } from "../infrastructure/jobs/batch-processing.worker";
+import { AppError } from "../../../shared/errors/app.error";
+import { env } from "../../../shared/config/env";
 import type { BatchRepository } from "../application/interfaces/batch-repository.interface";
 import type { CampaignRepository } from "../../campaigns/application/interfaces/campaign-repository.interface";
 import type { PlanRepository } from "../../plans/application/interfaces/plan-repository.interface";
@@ -966,5 +968,250 @@ describe("BatchProcessingWorker (Sarvam Flow)", () => {
       .calls[0][0].cohortFile.toString("utf-8");
     expect(uploadedCsv).toContain("+919876543210");
     expect(uploadedCsv).not.toContain("+6587792911");
+  });
+
+  it("retries safely after Attempt 1 uploadCohort 500 without false cross-batch duplicate failure", async () => {
+    const prevSkip = env.skipCrossBatchDedup;
+    (env as { skipCrossBatchDedup: boolean }).skipCrossBatchDedup = false;
+
+    try {
+      const csvContent =
+        "Contact Number,Customer Name,account_number\n+919876543210,Aarav Sharma,ACC-101";
+
+      vi.mocked(axios.get).mockResolvedValue({
+        data: Buffer.from(csvContent, "utf-8"),
+      });
+
+      const persistedPhones = new Set<string>();
+      vi.mocked(mockBatchRepo.createLeads).mockImplementation(async (leads) => {
+        for (const l of leads) persistedPhones.add(l.phone);
+        return leads.length;
+      });
+      (mockBatchRepo as any).findPhonesInBatch = vi.fn(async () => new Set(persistedPhones));
+      vi.mocked(mockBatchRepo.findExistingPhones).mockImplementation(
+        async (_cid, _phones, excludeBatchId) => {
+          // Simulates Attempt 1 having persisted into the same batchId, but OTHER batches have none
+          return excludeBatchId === batchId ? new Set() : new Set(persistedPhones);
+        },
+      );
+
+      vi.mocked(mockSarvamCohortClient.uploadCohort)
+        .mockRejectedValueOnce(
+          new AppError(500, "Failed to upload cohort to Sarvam AI: upstream timeout", "SARVAM_COHORT_API_ERROR"),
+        )
+        .mockResolvedValueOnce({
+          name: "Test Sarvam Batch",
+          cohort_id: "cohort-sarvam-retry-ok",
+          status: "completed",
+          source_type: "file_upload",
+          cohort_category: "cohort",
+          created_by: "system@kooi.io",
+          created_at: "2026-04-01T09:00:00Z",
+          updated_at: "2026-04-01T09:00:00Z",
+          result: { total_records: 1, valid_records: 1, rejected_records: 0 },
+        });
+
+      // Attempt 1 throws retryable 500
+      await expect(
+        worker.process({
+          data: {
+            batchId,
+            tenantId,
+            campaignId,
+            rawFileUrl: "https://storage.example.com/raw.csv",
+            fileName: "leads.csv",
+            scheduledAt: null,
+            runImmediately: false,
+            retryConfig: null,
+            termsVersion: "1.0",
+          },
+          opts: { attempts: 3 },
+          attemptsMade: 0,
+        } as any),
+      ).rejects.toThrow("upstream timeout");
+
+      expect(mockBatchRepo.updateProcessingError).not.toHaveBeenCalled();
+
+      // Attempt 2 succeeds without treating Attempt 1 leads as duplicates or re-inserting them
+      await worker.process({
+        data: {
+          batchId,
+          tenantId,
+          campaignId,
+          rawFileUrl: "https://storage.example.com/raw.csv",
+          fileName: "leads.csv",
+          scheduledAt: null,
+          runImmediately: false,
+          retryConfig: null,
+          termsVersion: "1.0",
+        },
+        opts: { attempts: 3 },
+        attemptsMade: 1,
+      } as any);
+
+      expect(mockBatchRepo.findExistingPhones).toHaveBeenCalledWith(
+        campaignId,
+        ["+919876543210"],
+        batchId,
+      );
+      expect(mockBatchRepo.createLeads).toHaveBeenCalledTimes(1);
+      expect(mockBatchRepo.update).toHaveBeenCalledWith(
+        batchId,
+        expect.objectContaining({
+          sarvamCohortId: "cohort-sarvam-retry-ok",
+          status: "CREATED",
+        }),
+      );
+    } finally {
+      (env as { skipCrossBatchDedup: boolean }).skipCrossBatchDedup = prevSkip;
+    }
+  });
+
+  it("fails fast on non-retryable 422 Sarvam cohort error without triggering Bull retry", async () => {
+    const csvContent =
+      "Contact Number,Customer Name,account_number\n+919876543210,Aarav Sharma,ACC-101";
+
+    vi.mocked(axios.get).mockResolvedValueOnce({
+      data: Buffer.from(csvContent, "utf-8"),
+    });
+
+    vi.mocked(mockSarvamCohortClient.uploadCohort).mockRejectedValueOnce(
+      new AppError(
+        422,
+        "Failed to upload cohort to Sarvam AI: app_variables schema mismatch for app_id",
+        "SARVAM_COHORT_API_ERROR",
+      ),
+    );
+
+    await expect(
+      worker.process({
+        data: {
+          batchId,
+          tenantId,
+          campaignId,
+          rawFileUrl: "https://storage.example.com/raw.csv",
+          fileName: "leads.csv",
+          scheduledAt: null,
+          runImmediately: false,
+          retryConfig: null,
+          termsVersion: "1.0",
+        },
+        opts: { attempts: 3 },
+        attemptsMade: 0,
+      } as any),
+    ).resolves.toBeUndefined();
+
+    expect(mockBatchRepo.updateProcessingError).toHaveBeenCalledWith(
+      batchId,
+      expect.stringContaining("Sarvam"),
+    );
+  });
+
+  it("formats first, middle, and last names before uploading Sarvam cohort CSV when CSV uses customer_name or name headers", async () => {
+    const csvContent = [
+      "contact_number,customer_name,account_number",
+      "+919876543210,Md. Abbas Firdous,ACC-101",
+      "+919876543211,Dr. K. Priya Nair,ACC-102",
+    ].join("\n");
+
+    vi.mocked(axios.get).mockResolvedValueOnce({
+      data: Buffer.from(csvContent, "utf-8"),
+    });
+
+    const createdLeads: any[] = [];
+    vi.mocked(mockBatchRepo.createLeads).mockImplementationOnce(async (leads) => {
+      createdLeads.push(...leads);
+      return leads.length;
+    });
+    vi.mocked(mockBatchRepo.findPendingLeads).mockImplementationOnce(async () =>
+      createdLeads.map((l, idx) => ({
+        id: `lead-${idx + 1}`,
+        name: l.name,
+        phone: l.phone,
+        email: l.email ?? null,
+        company: l.company ?? null,
+        metadata: l.metadata ?? {},
+      })),
+    );
+
+    const job = {
+      data: {
+        batchId,
+        tenantId,
+        campaignId,
+        rawFileUrl: "https://storage.example.com/raw.csv",
+        fileName: "leads.csv",
+        scheduledAt: null,
+        runImmediately: false,
+        retryConfig: null,
+        termsVersion: "1.0",
+      },
+      opts: { attempts: 1 },
+      attemptsMade: 0,
+    } as any;
+
+    await worker.process(job);
+
+    expect(mockSarvamCohortClient.uploadCohort).toHaveBeenCalledTimes(1);
+    const uploadedCsv = vi
+      .mocked(mockSarvamCohortClient.uploadCohort)
+      .mock.calls[0][0].cohortFile.toString("utf-8");
+
+    const lines = uploadedCsv.trim().split("\n");
+    expect(lines[0]).toBe("contact_number,customer_name,account_number");
+    expect(lines[1]).toBe("+919876543210,Abbas,ACC-101");
+    expect(lines[2]).toBe("+919876543211,Priya,ACC-102");
+  });
+
+  it("cleans lead.name in leadParser even when the uploaded CSV column header is literally 'name'", async () => {
+    const csvContent = [
+      "phone,name,account_number",
+      "+919876543210,Rahul Kumar Sharma,ACC-201",
+    ].join("\n");
+
+    vi.mocked(axios.get).mockResolvedValueOnce({
+      data: Buffer.from(csvContent, "utf-8"),
+    });
+
+    const createdLeads: any[] = [];
+    vi.mocked(mockBatchRepo.createLeads).mockImplementationOnce(async (leads) => {
+      createdLeads.push(...leads);
+      return leads.length;
+    });
+    vi.mocked(mockBatchRepo.findPendingLeads).mockImplementationOnce(async () =>
+      createdLeads.map((l, idx) => ({
+        id: `lead-${idx + 1}`,
+        name: l.name,
+        phone: l.phone,
+        email: l.email ?? null,
+        company: l.company ?? null,
+        metadata: l.metadata ?? {},
+      })),
+    );
+
+    const job = {
+      data: {
+        batchId,
+        tenantId,
+        campaignId,
+        rawFileUrl: "https://storage.example.com/raw.csv",
+        fileName: "leads.csv",
+        scheduledAt: null,
+        runImmediately: false,
+        retryConfig: null,
+        termsVersion: "1.0",
+      },
+      opts: { attempts: 1 },
+      attemptsMade: 0,
+    } as any;
+
+    await worker.process(job);
+
+    expect(createdLeads[0].name).toBe("Rahul");
+    const uploadedCsv = vi
+      .mocked(mockSarvamCohortClient.uploadCohort)
+      .mock.calls[0][0].cohortFile.toString("utf-8");
+    const lines = uploadedCsv.trim().split("\n");
+    expect(lines[1]).toBe("+919876543210,Rahul,ACC-201");
   });
 });

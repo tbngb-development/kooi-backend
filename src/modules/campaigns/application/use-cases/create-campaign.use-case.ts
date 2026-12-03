@@ -215,13 +215,14 @@ export class CreateCampaignUseCase {
       );
     }
 
+    const SARVAM_DEFAULT_START_BUFFER_MS = 3 * 60 * 1000;
     const MAX_DURATION_DAYS = 90;
     const MAX_DURATION_MS = MAX_DURATION_DAYS * 24 * 60 * 60 * 1000;
 
     const now = Date.now();
     const startDate = input.startTimestamp
       ? new Date(input.startTimestamp)
-      : new Date(now + 3 * 60 * 1000);
+      : new Date(now + SARVAM_DEFAULT_START_BUFFER_MS);
     const endDate = input.endTimestamp
       ? new Date(input.endTimestamp)
       : new Date(startDate.getTime() + MAX_DURATION_MS);
@@ -229,6 +230,12 @@ export class CreateCampaignUseCase {
     if (isNaN(startDate.getTime()) || isNaN(endDate.getTime())) {
       throw new CampaignScheduleRequiredError(
         "Invalid startTimestamp or endTimestamp format",
+      );
+    }
+
+    if (input.startTimestamp && startDate.getTime() < now) {
+      throw new CampaignScheduleRequiredError(
+        "startTimestamp cannot be in the past",
       );
     }
 

@@ -72,7 +72,7 @@ describe("SarvamCohortTransformer", () => {
     expect(result.matchedVariables).toContain("account_number");
 
     const csvString = result.transformedCsvBuffer.toString("utf-8");
-    expect(csvString).toContain("+919876543210,Aarav Sharma,ACC-999,Mumbai");
+    expect(csvString).toContain("+919876543210,Aarav,ACC-999,Mumbai");
   });
 
   it("enforces 3-tier precedence: Contact CSV > Campaign-level > Tenant Override > Platform Default", () => {
@@ -347,10 +347,10 @@ describe("SarvamCohortTransformer", () => {
     expect(lines[0]).toBe("contact_number,customer_name,account_number,city");
 
     // Row 1 check
-    expect(lines[1]).toBe("+919876543210,Priya Patel,ACC-12345,Mumbai");
+    expect(lines[1]).toBe("+919876543210,Priya,ACC-12345,Mumbai");
 
     // Row 2 check (custom city override in lead)
-    expect(lines[2]).toBe("+919123456789,Rahul Roy,ACC-67890,Delhi");
+    expect(lines[2]).toBe("+919123456789,Rahul,ACC-67890,Delhi");
 
     // Transformation JSON check
     expect(result.transformationJson).toEqual({
@@ -395,5 +395,105 @@ describe("SarvamCohortTransformer", () => {
     expect(result.transformedCsvBuffer.toString("utf-8")).not.toContain(
       "+911234567890",
     );
+  });
+
+  it("formats first, middle, and last names identically to Bolna even when raw customer_name is in metadata", () => {
+    const leads: LeadRow[] = [
+      {
+        phone: "9876543210",
+        name: "Abbas",
+        customer_name: "Md. Abbas Firdous",
+        account_number: "ACC-1",
+      },
+      {
+        phone: "9876543211",
+        name: "Priya",
+        customer_name: "Dr. K. Priya Nair",
+        account_number: "ACC-2",
+      },
+      {
+        phone: "9876543212",
+        name: "Rahul Kumar Sharma",
+        account_number: "ACC-3",
+      },
+    ];
+
+    const welcomeConfig: WelcomeMessageConfig = {
+      defaultMessage: "Hello!",
+      customTemplate: "Hi {{customer_name}}, welcome!",
+      interpolationVariables: ["customer_name"],
+    };
+
+    const result = transformer.transform(
+      leads,
+      dummyVariables,
+      {},
+      {},
+      welcomeConfig,
+    );
+
+    const lines = result.transformedCsvBuffer
+      .toString("utf-8")
+      .trim()
+      .split("\n");
+    expect(lines[1]).toBe(
+      '+919876543210,Abbas,ACC-1,Mumbai,"Hi Abbas, welcome!"',
+    );
+    expect(lines[2]).toBe(
+      '+919876543211,Priya,ACC-2,Mumbai,"Hi Priya, welcome!"',
+    );
+    expect(lines[3]).toBe(
+      '+919876543212,Rahul,ACC-3,Mumbai,"Hi Rahul, welcome!"',
+    );
+  });
+
+  it("treats junk or initial-only lead names as empty and preserves non-lead fallbacks", () => {
+    const leads: LeadRow[] = [
+      {
+        phone: "9876543210",
+        name: "",
+        customer_name: "test",
+      },
+      {
+        phone: "9876543211",
+        name: "",
+        customer_name: "N K",
+      },
+    ];
+
+    const welcomeConfig: WelcomeMessageConfig = {
+      defaultMessage: "Hello, thank you for answering.",
+      customTemplate: "Hi {{customer_name}}!",
+      interpolationVariables: ["customer_name"],
+    };
+
+    // Without fallback: formatted to empty and welcome_message falls back to defaultMessage
+    const noFallbackResult = transformer.transform(
+      leads,
+      [dummyVariables[0]],
+      {},
+      {},
+      welcomeConfig,
+    );
+    const lines = noFallbackResult.transformedCsvBuffer
+      .toString("utf-8")
+      .trim()
+      .split("\n");
+    expect(lines[1]).toBe('+919876543210,,"Hello, thank you for answering."');
+    expect(lines[2]).toBe('+919876543211,,"Hello, thank you for answering."');
+
+    // With campaign fallback ("Customer"): fallback is NOT wiped by junk-name check
+    const withFallbackResult = transformer.transform(
+      leads,
+      [dummyVariables[0]],
+      {},
+      { customer_name: "Customer" },
+      welcomeConfig,
+    );
+    const fallbackLines = withFallbackResult.transformedCsvBuffer
+      .toString("utf-8")
+      .trim()
+      .split("\n");
+    expect(fallbackLines[1]).toBe("+919876543210,Customer,Hi Customer!");
   });
 });

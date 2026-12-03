@@ -378,6 +378,7 @@ export function buildContainer(): AppContainer {
     authenticate,
     authorize,
     logger,
+    eventPublisher: discordEventsPublisher,
   });
 
   const sarvamCohortClient = new SarvamCohortClient(env.sarvam.apiUrl, logger?.child({ component: "SarvamCohortClient" }));

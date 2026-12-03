@@ -134,6 +134,17 @@ export const createCampaignSchema = z
   })
   .superRefine((data, ctx) => {
     if (data.sarvamAgentId) {
+      if (
+        data.startTimestamp &&
+        new Date(data.startTimestamp).getTime() < Date.now()
+      ) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ["startTimestamp"],
+          message: "startTimestamp cannot be in the past",
+        });
+      }
+
       if (data.startTimestamp && data.endTimestamp) {
         const start = new Date(data.startTimestamp);
         const end = new Date(data.endTimestamp);
