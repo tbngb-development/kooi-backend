@@ -312,7 +312,7 @@ export class CreateCampaignUseCase {
     const webhookSecret = env.sarvam.webhookSecret;
     const baseWebhookUrl = env.webhook.baseUrl
       ? `${env.webhook.baseUrl}/api/webhooks/sarvam`
-      : "https://apps.kooi.io/api/webhooks/sarvam";
+      : "https://api.kooi.in/api/webhooks/sarvam";
     const webhookUrl = webhookSecret
       ? `${baseWebhookUrl}?secret=${encodeURIComponent(webhookSecret)}`
       : baseWebhookUrl;
