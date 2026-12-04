@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { getSelectVariableOptionIssues } from "../../../../shared/utils/variable-options";
+import { MAX_MONTHLY_RENTAL_PAISA } from "../../domain/rules/sarvam-agent-config.rules";
 
 export const sarvamVariableDataTypeSchema = z.literal("string").default("string");
 export const sarvamVariableInputTypeSchema = z
@@ -74,6 +75,15 @@ export const sarvamConnectionConfigSchema = z
     connection_id: z.string().trim().min(1, "Connection ID is required"),
     agent_phone_number: z.string().trim().min(1, "Agent phone number is required"),
     phone_numbers: z.array(z.string().trim()).optional(),
+    monthly_rental_paisa: z
+      .number()
+      .int("Monthly rental must be an integer in paisa")
+      .min(0, "Monthly rental cannot be negative")
+      .max(
+        MAX_MONTHLY_RENTAL_PAISA,
+        `Monthly rental cannot exceed ${MAX_MONTHLY_RENTAL_PAISA} paisa`,
+      )
+      .optional(),
   })
   .strict();
 

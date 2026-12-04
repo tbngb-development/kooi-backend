@@ -311,7 +311,8 @@ The database schema (`prisma/schema.prisma`) comprises 25+ models structured int
 | **`TenantPlan`**        | Tenant subscription status (`status` [PENDING_PAYMENT, ACTIVE, EXPIRED, CANCELLED], overrides).                                               | Unique `tenantId`. Has commercial rate overrides.                          |
 | **`TenantPlanEvent`**   | Immutable plan event audit log (`CREATED`, `ACTIVATED`, `PLAN_CHANGED`, `OVERRIDES_UPDATED`, etc.).                                           | Indexed by `[tenantId, createdAt]`.                                        |
 | **`Wallet`**            | Tenant prepaid financial balance (`cashBalance`, `bonusBalance`, `bonusExpiresAt`, `currency`).                                               | Unique `tenantId`. All balances stored in integer paise.                   |
-| **`WalletTransaction`** | Immutable financial audit ledger (`type` [CREDIT, DEBIT, BONUS, BONUS_EXPIRY, REFUND, ADJUSTMENT], deltas, balances after).                   | Unique composite `[walletId, idempotencyKey]`.                             |
+| **`WalletTransaction`** | Immutable financial audit ledger (`type` [CREDIT, DEBIT, BONUS, BONUS_EXPIRY, REFUND, ADJUSTMENT], `sourceType` [..., `TELEPHONY_RENTAL`], deltas, balances after). Supports `BONUS_FIRST` (calls) and `CASH_ONLY` (telephony rentals). | Unique composite `[walletId, idempotencyKey]`.                             |
+| **`SarvamTelephonyConnectionBilling`** | Monthly recurring billing state per `(tenantId, connectionId, agentPhoneNumber)` (`monthlyRentalPaisa`, `nextDueDate`, `billingAnchorDay`, `billingCycleCount`, `consecutiveUnpaidCycles`, `pausedAt`, `suspendedForNonPaymentAt`). | Unique `[tenantId, connectionId, agentPhoneNumber]`. Indexed `[isActive, nextDueDate]`. |
 | **`Recharge`**          | Payment transaction record (`amount`, `purpose` [ONBOARDING, WALLET_TOPUP], `status`, `razorpayOrderId`, `razorpayPaymentId`).                | Unique `razorpayOrderId` and `razorpayPaymentId`.                          |
 
 ### 5.5 Extraction Taxonomy & Classifier
@@ -677,7 +678,7 @@ All requests accept and return JSON unless otherwise stated. Authentication is h
 
 ## 8. Background Workers, Schedulers & Jobs
 
-The system runs five persistent background schedulers initialized in `src/server.ts`:
+The system runs persistent background workers and schedulers initialized in `src/server.ts`:
 
 | Scheduler                  | Frequency / Trigger                               | Worker File                          | Description                                                                                                                                  |
 | :------------------------- | :------------------------------------------------ | :----------------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -685,6 +686,8 @@ The system runs five persistent background schedulers initialized in `src/server
 | **`classifierExtraction`** | Event-driven (Bull Queue `classifier-extraction`) | `classifier-extraction.worker.ts`    | Asynchronously executes JEV LLM prompt classification on call transcripts after call webhook completion.                                     |
 | **`agentClone`**           | Cron / Event-driven                               | `agent-clone.worker.ts`              | Clones platform agents into a tenant's workspace during dedicated key assignment or workspace migration.                                     |
 | **`bonusExpiry`**          | Daily Cron (`0 0 * * *`)                          | `bonus-expiry.scheduler.ts`          | Sweeps database for wallets whose `bonusExpiresAt` has passed, setting `bonusBalance = 0` and recording `BONUS_EXPIRY` ledger entries.       |
+| **`telephonyRental`**      | Every 15m Cron (`*/15 * * * *`, IST, env-gated)   | `telephony-rental.scheduler.ts`      | Debits monthly rentals (`CASH_ONLY`, `TELEPHONY_RENTAL`) for due Sarvam telephony connections, with bounded catch-up and dunning suspension. |
+| **`phoneNumberRental`**    | Every 15m Cron (`*/15 * * * *`, IST, env-gated)   | `phone-number-rental.scheduler.ts`   | Debits monthly rentals (`CASH_ONLY`, `TELEPHONY_RENTAL`) for due assigned `PhoneNumber` lines (Bolna/etc.), with catch-up & dunning.         |
 | **`refreshTokenCleanup`**  | Daily Cron (`0 3 * * *`)                          | `refresh-token-cleanup.scheduler.ts` | Purges expired or revoked tokens from the `RefreshToken` table.                                                                              |
 
 ---
@@ -705,6 +708,9 @@ FRONTEND_URL=https://app.kooi.in
 DATABASE_URL=postgresql://user:pass@localhost:5432/kooi_db?schema=public
 REDIS_URL=redis://localhost:6379
 REDIS_PREFIX={production}
+
+SARVAM_WEBHOOK_SECRET=...
+TELEPHONY_RENTAL_SCHEDULER_ENABLED=true  # defaults to true in production, false otherwise
 
 # Authentication & JWT
 JWT_SECRET=super-secure-secret-key-at-least-32-chars

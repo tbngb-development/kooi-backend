@@ -30,6 +30,9 @@ import type {
   SarvamRetryConfig,
   SarvamOutputVariable,
 } from "../../../domain/types/sarvam-agent.types";
+import type { ISarvamConnectionBillingRepository } from "../../interfaces/sarvam-connection-billing-repository.interface";
+import type { SyncTenantTelephonyConnectionsUseCase } from "../billing/sync-tenant-telephony-connections.use-case";
+import { assertNoSharedConnectionRentalConflicts } from "../billing/shared-connection-validation.helper";
 
 export class UpdateSarvamAgentUseCase {
   constructor(
@@ -38,6 +41,8 @@ export class UpdateSarvamAgentUseCase {
     private readonly mapper: SarvamAgentMapper,
     private readonly logger?: Logger,
     private readonly notifications: IDiscordEventsPublisher = noopDiscordEventsPublisher,
+    private readonly syncTelephonyConnections?: SyncTenantTelephonyConnectionsUseCase,
+    private readonly billingRepo?: ISarvamConnectionBillingRepository,
   ) {}
 
   async execute(
@@ -54,6 +59,7 @@ export class UpdateSarvamAgentUseCase {
       dto.apiKeyId !== existing.apiKeyId;
 
     const targetApiKeyId = isApiKeyChanged ? dto.apiKeyId! : existing.apiKeyId;
+    let targetTenantId = existing.apiKey?.tenantId;
 
     if (isApiKeyChanged) {
       const apiKey = await this.apiKeyRepository.findById(targetApiKeyId);
@@ -63,6 +69,7 @@ export class UpdateSarvamAgentUseCase {
       if (!apiKey.isActive) {
         throw new SarvamAgentInactiveApiKeyError(targetApiKeyId);
       }
+      targetTenantId = apiKey.tenantId;
     }
 
     const effectiveAppId =
@@ -196,25 +203,59 @@ export class UpdateSarvamAgentUseCase {
       }
     }
 
-    // Validate connectionConfigs
+    // Validate connectionConfigs (preserving omitted monthly_rental_paisa for existing pairs)
+    const existingConfigs = this.mapper.parseConnectionConfigs(
+      existing.connectionConfigs,
+    );
     let validatedConnectionConfigs: SarvamConnectionConfig[] | undefined;
     if (dto.connectionConfigs !== undefined) {
+      const existingRentals = new Map(
+        existingConfigs.map((c) => [
+          `${c.connection_id}::${c.agent_phone_number ?? ""}`,
+          c.monthly_rental_paisa ?? 0,
+        ]),
+      );
       validatedConnectionConfigs = validateConnectionConfigs(
         dto.connectionConfigs,
-      );
-    } else {
-      const existingConfigs = this.mapper.parseConnectionConfigs(
-        existing.connectionConfigs,
-      );
-      if (existingConfigs.length === 0) {
-        throw new ValidationError([
-          {
-            field: "connectionConfigs",
-            message:
-              "This agent currently has an incomplete configuration. At least one telephony connection configuration is required to update this agent.",
-          },
-        ]);
-      }
+      ).map((c) => ({
+        ...c,
+        monthly_rental_paisa:
+          c.monthly_rental_paisa ??
+          existingRentals.get(
+            `${c.connection_id}::${c.agent_phone_number ?? ""}`,
+          ) ??
+          0,
+      }));
+    } else if (existingConfigs.length === 0) {
+      throw new ValidationError([
+        {
+          field: "connectionConfigs",
+          message:
+            "This agent currently has an incomplete configuration. At least one telephony connection configuration is required to update this agent.",
+        },
+      ]);
+    }
+
+    const effectiveStatus = dto.status ?? existing.status;
+    const effectiveConfigs = validatedConnectionConfigs ?? existingConfigs;
+    const shouldSyncConnections =
+      dto.connectionConfigs !== undefined ||
+      isApiKeyChanged ||
+      (dto.status !== undefined && dto.status !== existing.status);
+
+    if (
+      targetTenantId &&
+      effectiveStatus === "ACTIVE" &&
+      (dto.connectionConfigs !== undefined ||
+        isApiKeyChanged ||
+        dto.status === "ACTIVE")
+    ) {
+      await assertNoSharedConnectionRentalConflicts({
+        billingRepo: this.billingRepo,
+        tenantId: targetTenantId,
+        excludeAgentId: existing.id,
+        configs: effectiveConfigs,
+      });
     }
 
     // Validate retryConfig if provided
@@ -316,7 +357,15 @@ export class UpdateSarvamAgentUseCase {
           updatedBy: dto.updatedBy,
         });
 
-        return this.mapper.toAdminDTO(newAgent);
+        const billings = await this.resolveAdminBillingsAfterUpdate({
+          shouldSync: shouldSyncConnections,
+          previousTenantId: existing.apiKey?.tenantId,
+          currentTenantId: newAgent.apiKey?.tenantId,
+          triggeredBy: dto.updatedBy,
+          agentId: newAgent.id,
+        });
+
+        return this.mapper.toAdminDTO(newAgent, billings);
       }
     }
 
@@ -388,7 +437,59 @@ export class UpdateSarvamAgentUseCase {
       updatedBy: dto.updatedBy,
     });
 
-    return this.mapper.toAdminDTO(updated);
+    const billings = await this.resolveAdminBillingsAfterUpdate({
+      shouldSync: shouldSyncConnections,
+      previousTenantId: existing.apiKey?.tenantId,
+      currentTenantId: updated.apiKey?.tenantId,
+      triggeredBy: dto.updatedBy,
+      agentId: updated.id,
+    });
+
+    return this.mapper.toAdminDTO(updated, billings);
+  }
+
+  private async resolveAdminBillingsAfterUpdate(params: {
+    shouldSync: boolean;
+    previousTenantId: string | undefined;
+    currentTenantId: string | undefined;
+    triggeredBy?: string;
+    agentId: string;
+  }) {
+    const { shouldSync, previousTenantId, currentTenantId, triggeredBy, agentId } =
+      params;
+
+    if (shouldSync && this.syncTelephonyConnections) {
+      try {
+        if (previousTenantId && previousTenantId !== currentTenantId) {
+          await this.syncTelephonyConnections.execute({
+            tenantId: previousTenantId,
+            triggeredBy,
+          });
+        }
+        if (currentTenantId) {
+          return await this.syncTelephonyConnections.execute({
+            tenantId: currentTenantId,
+            triggeredBy,
+          });
+        }
+      } catch (err) {
+        this.logger?.error("Non-fatal telephony sync error after agent update", err, {
+          action: "sarvam_agent.update_billing_sync_failed",
+          agentId,
+          tenantId: currentTenantId,
+        });
+      }
+    }
+
+    if (this.billingRepo && currentTenantId) {
+      try {
+        return await this.billingRepo.findActiveByTenantId(currentTenantId);
+      } catch {
+        return undefined;
+      }
+    }
+
+    return undefined;
   }
 
   private async publishAppIdChangedIfNeeded(input: {

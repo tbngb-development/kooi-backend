@@ -11,6 +11,7 @@ import type {
 } from "../../application/interfaces/wallet-repository.interface";
 import {
   computeBonusFirstDeduction,
+  computeCashOnlyDeduction,
   hasAvailableBalance,
 } from "../../domain/rules/bonus-first-deduction.rules";
 import {
@@ -123,119 +124,135 @@ export class PrismaWalletRepository implements WalletRepository {
       throw new InvalidTransactionAmountError();
     }
 
-    return prisma.$transaction(async (tx) => {
-      // 1. Idempotency Check
-      if (data.idempotencyKey) {
-        const existingTx = await tx.walletTransaction.findFirst({
-          where: {
-            tenantId: data.tenantId,
-            idempotencyKey: data.idempotencyKey,
-          },
-        });
-        if (existingTx) return existingTx;
-      }
+    return prisma.$transaction((tx) => this.debitInTransaction(tx, data));
+  }
 
-      // 2. Pessimistic Row Lock (PostgreSQL FOR UPDATE)
-      const wallets = await tx.$queryRaw<Wallet[]>`
-        SELECT * FROM "Wallet" WHERE "tenantId" = ${data.tenantId} FOR UPDATE
-      `;
-      const wallet = wallets[0];
-      if (!wallet) throw new WalletNotFoundError(data.tenantId);
-      if (!wallet.isActive) throw new WalletInactiveError();
+  /**
+   * Executes a row-locked wallet debit inside an existing Prisma transaction.
+   * Callers are responsible for ensuring the transaction is atomic.
+   */
+  async debitInTransaction(
+    tx: Prisma.TransactionClient,
+    data: DebitWalletData,
+  ): Promise<WalletTransaction> {
+    if (!Number.isInteger(data.amount) || data.amount <= 0) {
+      throw new InvalidTransactionAmountError();
+    }
 
-      const now = new Date();
-
-      // 3. Lazy Bonus Expiration Check
-      const currentCash = wallet.cashBalance;
-      let currentBonus = wallet.bonusBalance;
-
-      if (
-        wallet.bonusExpiresAt &&
-        wallet.bonusExpiresAt <= now &&
-        wallet.bonusBalance > 0
-      ) {
-        const expiredAmount = wallet.bonusBalance;
-        currentBonus = 0;
-
-        // Record BONUS_EXPIRY ledger entry
-        await tx.walletTransaction.create({
-          data: {
-            walletId: wallet.id,
-            tenantId: data.tenantId,
-            type: "BONUS_EXPIRY",
-            amount: expiredAmount,
-            cashDelta: 0,
-            bonusDelta: -expiredAmount,
-            cashBalanceAfter: currentCash,
-            bonusBalanceAfter: 0,
-            currency: wallet.currency,
-            description: "Promotional bonus expired",
-            sourceType: "BONUS_EXPIRY",
-            sourceId: wallet.id,
-            createdBy: "SYSTEM",
-          },
-        });
-      }
-
-      // 4. Validate Funds (allow overdraft for calls to prevent transaction loss)
-      const allowOverdraft =
-        data.allowOverdraft ?? data.sourceType === "CALL";
-      if (!allowOverdraft) {
-        if (
-          !hasAvailableBalance(
-            {
-              cashBalance: currentCash,
-              bonusBalance: currentBonus,
-              bonusExpiresAt: null,
-            },
-            data.amount,
-            now,
-          )
-        ) {
-          throw new InsufficientBalanceError();
-        }
-      }
-
-      // 5. Compute Deduction Split
-      const split = computeBonusFirstDeduction(
-        {
-          cashBalance: currentCash,
-          bonusBalance: currentBonus,
-          bonusExpiresAt: null,
-        },
-        data.amount,
-        now,
-      );
-
-      // 6. Mutate Wallet
-      const updatedWallet = await tx.wallet.update({
-        where: { id: wallet.id },
-        data: {
-          cashBalance: split.newCashBalance,
-          bonusBalance: split.newBonusBalance,
-          ...(currentBonus !== wallet.bonusBalance && { bonusExpiresAt: null }),
-        },
-      });
-
-      // 7. Write DEBIT Ledger Entry
-      return tx.walletTransaction.create({
-        data: {
-          walletId: updatedWallet.id,
+    // 1. Idempotency Check
+    if (data.idempotencyKey) {
+      const existingTx = await tx.walletTransaction.findFirst({
+        where: {
           tenantId: data.tenantId,
-          type: "DEBIT",
-          amount: data.amount,
-          cashDelta: split.cashDelta,
-          bonusDelta: split.bonusDelta,
-          cashBalanceAfter: updatedWallet.cashBalance,
-          bonusBalanceAfter: updatedWallet.bonusBalance,
-          currency: updatedWallet.currency,
-          description: data.description,
-          sourceType: data.sourceType,
-          sourceId: data.sourceId,
           idempotencyKey: data.idempotencyKey,
-          createdBy: data.createdBy ?? null,
         },
       });
+      if (existingTx) return existingTx;
+    }
+
+    // 2. Pessimistic Row Lock (PostgreSQL FOR UPDATE)
+    const wallets = await tx.$queryRaw<Wallet[]>`
+      SELECT * FROM "Wallet" WHERE "tenantId" = ${data.tenantId} FOR UPDATE
+    `;
+    const wallet = wallets[0];
+    if (!wallet) throw new WalletNotFoundError(data.tenantId);
+    if (!wallet.isActive) throw new WalletInactiveError();
+
+    const now = new Date();
+
+    // 3. Lazy Bonus Expiration Check
+    const currentCash = wallet.cashBalance;
+    let currentBonus = wallet.bonusBalance;
+
+    if (
+      wallet.bonusExpiresAt &&
+      wallet.bonusExpiresAt <= now &&
+      wallet.bonusBalance > 0
+    ) {
+      const expiredAmount = wallet.bonusBalance;
+      currentBonus = 0;
+
+      // Record BONUS_EXPIRY ledger entry
+      await tx.walletTransaction.create({
+        data: {
+          walletId: wallet.id,
+          tenantId: data.tenantId,
+          type: "BONUS_EXPIRY",
+          amount: expiredAmount,
+          cashDelta: 0,
+          bonusDelta: -expiredAmount,
+          cashBalanceAfter: currentCash,
+          bonusBalanceAfter: 0,
+          currency: wallet.currency,
+          description: "Promotional bonus expired",
+          sourceType: "BONUS_EXPIRY",
+          sourceId: wallet.id,
+          createdBy: "SYSTEM",
+        },
+      });
+    }
+
+    const deductFrom = data.deductFrom ?? "BONUS_FIRST";
+
+    // 4. Validate Funds (allow overdraft when requested or for calls)
+    const allowOverdraft =
+      data.allowOverdraft ?? data.sourceType === "CALL";
+    if (!allowOverdraft) {
+      if (
+        !hasAvailableBalance(
+          {
+            cashBalance: currentCash,
+            bonusBalance: currentBonus,
+            bonusExpiresAt: null,
+          },
+          data.amount,
+          now,
+          deductFrom,
+        )
+      ) {
+        throw new InsufficientBalanceError();
+      }
+    }
+
+    // 5. Compute Deduction Split
+    const walletSnapshot = {
+      cashBalance: currentCash,
+      bonusBalance: currentBonus,
+      bonusExpiresAt: null,
+    };
+    const split =
+      deductFrom === "CASH_ONLY"
+        ? computeCashOnlyDeduction(walletSnapshot, data.amount, now)
+        : computeBonusFirstDeduction(walletSnapshot, data.amount, now);
+
+    // 6. Mutate Wallet
+    const updatedWallet = await tx.wallet.update({
+      where: { id: wallet.id },
+      data: {
+        cashBalance: split.newCashBalance,
+        bonusBalance: split.newBonusBalance,
+        ...(currentBonus !== wallet.bonusBalance && { bonusExpiresAt: null }),
+      },
+    });
+
+    // 7. Write DEBIT Ledger Entry
+    return tx.walletTransaction.create({
+      data: {
+        walletId: updatedWallet.id,
+        tenantId: data.tenantId,
+        type: "DEBIT",
+        amount: data.amount,
+        cashDelta: split.cashDelta,
+        bonusDelta: split.bonusDelta,
+        cashBalanceAfter: updatedWallet.cashBalance,
+        bonusBalanceAfter: updatedWallet.bonusBalance,
+        currency: updatedWallet.currency,
+        description: data.description,
+        sourceType: data.sourceType,
+        sourceId: data.sourceId,
+        idempotencyKey: data.idempotencyKey,
+        createdBy: data.createdBy ?? null,
+      },
     });
   }
 

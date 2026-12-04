@@ -1,4 +1,4 @@
-import type { EmailOutbox } from "@prisma/client";
+import type { EmailOutbox, Prisma } from "@prisma/client";
 
 export interface EmailFailure {
   code: string;
@@ -26,7 +26,10 @@ export interface PendingEmail {
  * multi-instance lock. Delivery state and the provider message ID are persisted.
  */
 export interface IEmailOutboxRepository {
-  enqueue(input: EnqueueEmailInput): Promise<EmailOutbox>;
+  enqueue(
+    input: EnqueueEmailInput,
+    tx?: Prisma.TransactionClient,
+  ): Promise<EmailOutbox>;
   findDue(limit: number, now?: Date): Promise<PendingEmail[]>;
   claim(id: string, now?: Date): Promise<boolean>;
   /**

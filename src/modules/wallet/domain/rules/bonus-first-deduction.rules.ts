@@ -1,3 +1,5 @@
+export type WalletDeductionMode = "BONUS_FIRST" | "CASH_ONLY";
+
 export interface WalletBalances {
   cashBalance: number;
   bonusBalance: number;
@@ -67,14 +69,60 @@ export function computeBonusFirstDeduction(
 }
 
 /**
- * Checks if a wallet has enough combined usable funds for an operation.
+ * Computes a cash-only debit without consuming bonusBalance.
+ * Used for fixed platform/telephony rentals that cannot be paid with bonus credits.
+ */
+export function computeCashOnlyDeduction(
+  wallet: WalletBalances,
+  amountPaisa: number,
+  now = new Date(),
+): DeductionSplitResult {
+  const isBonusExpired = Boolean(
+    wallet.bonusExpiresAt &&
+    wallet.bonusExpiresAt <= now &&
+    wallet.bonusBalance > 0,
+  );
+  const expiredBonusAmount = isBonusExpired ? wallet.bonusBalance : 0;
+  const usableBonus = isBonusExpired ? 0 : wallet.bonusBalance;
+
+  if (amountPaisa <= 0) {
+    return {
+      hasExpiredBonus: isBonusExpired,
+      expiredBonusAmount,
+      fromBonus: 0,
+      fromCash: 0,
+      newCashBalance: wallet.cashBalance,
+      newBonusBalance: usableBonus,
+      cashDelta: 0,
+      bonusDelta: 0,
+    };
+  }
+
+  return {
+    hasExpiredBonus: isBonusExpired,
+    expiredBonusAmount,
+    fromBonus: 0,
+    fromCash: amountPaisa,
+    newCashBalance: wallet.cashBalance - amountPaisa,
+    newBonusBalance: usableBonus,
+    cashDelta: -amountPaisa,
+    bonusDelta: 0,
+  };
+}
+
+/**
+ * Checks if a wallet has enough usable funds for an operation.
  */
 export function hasAvailableBalance(
   wallet: WalletBalances,
   amountPaisa: number,
   now = new Date(),
+  deductFrom: WalletDeductionMode = "BONUS_FIRST",
 ): boolean {
   if (amountPaisa <= 0) return true;
+  if (deductFrom === "CASH_ONLY") {
+    return wallet.cashBalance >= amountPaisa;
+  }
   const isBonusExpired = Boolean(
     wallet.bonusExpiresAt && wallet.bonusExpiresAt <= now,
   );

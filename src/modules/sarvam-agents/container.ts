@@ -1,4 +1,8 @@
 import type { ISarvamApiKeyRepository } from "../sarvam-api-keys/application/interfaces/sarvam-api-key-repository.interface";
+import type { WalletRepository } from "../wallet/application/interfaces/wallet-repository.interface";
+import type { CheckLowBalanceUseCase } from "../wallet/application/use-cases/check-low-balance.use-case";
+import type { CreditEnforcementOrchestrator } from "../wallet/application/use-cases/credit-enforcement-orchestrator";
+import type { IEmailOutboxRepository } from "../../shared/config/external/email/outbox-repository.types";
 import type { AuthenticateMiddleware } from "../../shared/middleware/authenticate";
 import type { AuthorizeMiddleware } from "../../shared/middleware/authorize";
 import type { Logger } from "../../shared/logging/logger.interface";
@@ -8,6 +12,7 @@ import {
 } from "../../shared/config/external/notifications/discordevents-publisher";
 import { PrismaSarvamAgentRepository } from "./infrastructure/repositories/prisma-sarvam-agent.repository";
 import { PrismaSarvamAgentOverrideRepository } from "./infrastructure/repositories/prisma-sarvam-agent-override.repository";
+import { PrismaSarvamConnectionBillingRepository } from "./infrastructure/repositories/prisma-sarvam-connection-billing.repository";
 import { SarvamAgentMapper } from "./application/mappers/sarvam-agent.mapper";
 import { CreateSarvamAgentUseCase } from "./application/use-cases/admin/create-sarvam-agent.use-case";
 import { GetSarvamAgentUseCase } from "./application/use-cases/admin/get-sarvam-agent.use-case";
@@ -15,6 +20,9 @@ import { ListSarvamAgentsUseCase } from "./application/use-cases/admin/list-sarv
 import { UpdateSarvamAgentUseCase } from "./application/use-cases/admin/update-sarvam-agent.use-case";
 import { ArchiveSarvamAgentUseCase } from "./application/use-cases/admin/archive-sarvam-agent.use-case";
 import { UploadSarvamAgentAudioUseCase } from "./application/use-cases/admin/upload-sarvam-agent-audio.use-case";
+import { SyncTenantTelephonyConnectionsUseCase } from "./application/use-cases/billing/sync-tenant-telephony-connections.use-case";
+import { ChargeDueTelephonyRentalsUseCase } from "./application/use-cases/billing/charge-due-telephony-rentals.use-case";
+import { TelephonyRentalScheduler } from "./infrastructure/jobs/telephony-rental.scheduler";
 import { cloudinaryService } from "../../shared/services/cloudinary.service";
 import { ListTenantSarvamAgentsUseCase } from "./application/use-cases/tenant/list-tenant-sarvam-agents.use-case";
 import { GetTenantSarvamAgentUseCase } from "./application/use-cases/tenant/get-tenant-sarvam-agent.use-case";
@@ -27,6 +35,10 @@ import { buildTenantSarvamAgentRoutes } from "./presentation/tenant/tenant-sarva
 
 export interface SarvamAgentModuleConfig {
   sarvamApiKeyRepository: ISarvamApiKeyRepository;
+  walletRepository: WalletRepository;
+  checkLowBalance: CheckLowBalanceUseCase;
+  creditEnforcement: CreditEnforcementOrchestrator;
+  emailOutboxRepository: IEmailOutboxRepository;
   authenticate: AuthenticateMiddleware;
   authorize: AuthorizeMiddleware;
   logger?: Logger;
@@ -38,6 +50,14 @@ export interface SarvamAgentModule {
   tenantController: TenantSarvamAgentController;
   repository: PrismaSarvamAgentRepository;
   overrideRepository: PrismaSarvamAgentOverrideRepository;
+  billingRepository: PrismaSarvamConnectionBillingRepository;
+  useCases: {
+    syncTelephonyConnections: SyncTenantTelephonyConnectionsUseCase;
+    chargeDueTelephonyRentals: ChargeDueTelephonyRentalsUseCase;
+  };
+  schedulers: {
+    telephonyRental: TelephonyRentalScheduler;
+  };
   buildAdminRoutes: () => ReturnType<typeof buildAdminSarvamAgentRoutes>;
   buildTenantRoutes: () => ReturnType<typeof buildTenantSarvamAgentRoutes>;
 }
@@ -48,27 +68,70 @@ export function buildSarvamAgentModule(
   const repository = new PrismaSarvamAgentRepository();
   const overrideRepository = new PrismaSarvamAgentOverrideRepository();
   const mapper = new SarvamAgentMapper();
+  const log = config.logger?.child({ module: "sarvam-agents" });
+  const billingRepository = new PrismaSarvamConnectionBillingRepository(
+    config.walletRepository,
+    mapper,
+    config.emailOutboxRepository,
+    log,
+  );
+
+  const syncTelephonyConnections = new SyncTenantTelephonyConnectionsUseCase(
+    billingRepository,
+    config.walletRepository,
+    config.checkLowBalance,
+    config.creditEnforcement,
+    config.emailOutboxRepository,
+    log,
+  );
+
+  const chargeDueTelephonyRentals = new ChargeDueTelephonyRentalsUseCase(
+    billingRepository,
+    config.walletRepository,
+    config.checkLowBalance,
+    config.creditEnforcement,
+    config.emailOutboxRepository,
+    log,
+  );
+
+  const telephonyRentalScheduler = new TelephonyRentalScheduler(
+    chargeDueTelephonyRentals,
+    log,
+  );
 
   // Admin Use Cases
   const createUseCase = new CreateSarvamAgentUseCase(
     repository,
     config.sarvamApiKeyRepository,
     mapper,
-    config.logger,
+    log,
+    syncTelephonyConnections,
+    billingRepository,
   );
-  const getUseCase = new GetSarvamAgentUseCase(repository, mapper);
-  const listUseCase = new ListSarvamAgentsUseCase(repository, mapper);
+  const getUseCase = new GetSarvamAgentUseCase(
+    repository,
+    mapper,
+    billingRepository,
+  );
+  const listUseCase = new ListSarvamAgentsUseCase(
+    repository,
+    mapper,
+    billingRepository,
+  );
   const updateUseCase = new UpdateSarvamAgentUseCase(
     repository,
     config.sarvamApiKeyRepository,
     mapper,
-    config.logger,
+    log,
     config.eventPublisher ?? noopDiscordEventsPublisher,
+    syncTelephonyConnections,
+    billingRepository,
   );
   const archiveUseCase = new ArchiveSarvamAgentUseCase(
     repository,
     mapper,
-    config.logger,
+    log,
+    syncTelephonyConnections,
   );
   const uploadAudioUseCase = new UploadSarvamAgentAudioUseCase(
     cloudinaryService,
@@ -118,6 +181,14 @@ export function buildSarvamAgentModule(
     tenantController,
     repository,
     overrideRepository,
+    billingRepository,
+    useCases: {
+      syncTelephonyConnections,
+      chargeDueTelephonyRentals,
+    },
+    schedulers: {
+      telephonyRental: telephonyRentalScheduler,
+    },
     buildAdminRoutes: () =>
       buildAdminSarvamAgentRoutes(
         adminController,

@@ -1,3 +1,4 @@
+import type { WalletTransaction } from "@prisma/client";
 import type {
   CreatePhoneNumberDto,
   UpdatePhoneNumberDto,
@@ -6,6 +7,45 @@ import type {
   PhoneNumberDetailDto,
   TenantInboundAssistantDto,
 } from "../dto/phone-number.dto";
+
+export interface DuePhoneNumberRental {
+  id: string;
+  phoneNumber: string;
+  provider: string;
+  tenantId: string;
+  monthlyRentalPaisa: number;
+  billingAnchorDay: number | null;
+  billingCycleCount: number;
+  consecutiveUnpaidCycles: number;
+  billingPausedAt: Date | null;
+  suspendedForNonPaymentAt: Date | null;
+  nextDueDate: Date | null;
+  lastBilledAt: Date | null;
+}
+
+export interface ChargePhoneNumberCycleInput {
+  phoneNumberId: string;
+  now?: Date;
+  createdBy?: string;
+}
+
+export interface ChargePhoneNumberCycleResult {
+  charged: boolean;
+  reason?:
+    | "NOT_FOUND"
+    | "INACTIVE"
+    | "UNASSIGNED"
+    | "ZERO_RENTAL"
+    | "NOT_DUE"
+    | "TENANT_OR_PLAN_INACTIVE"
+    | "DUNNING_SUSPENDED";
+  phoneNumber?: PhoneNumberDetailDto | null;
+  tenantId?: string | null;
+  transaction?: WalletTransaction;
+  nextDueDate?: Date;
+  isInitialCharge?: boolean;
+  dunningSuspended?: boolean;
+}
 
 export interface IPhoneNumberRepository {
   create(
@@ -43,4 +83,8 @@ export interface IPhoneNumberRepository {
    * outbound calling (capability = OUTBOUND or BOTH).
    */
   findOutboundPhoneNumbers(tenantId: string): Promise<string[]>;
+  findDueRentalPhoneNumbers?(now?: Date): Promise<DuePhoneNumberRental[]>;
+  chargeRentalCycleAtomically?(
+    input: ChargePhoneNumberCycleInput,
+  ): Promise<ChargePhoneNumberCycleResult>;
 }

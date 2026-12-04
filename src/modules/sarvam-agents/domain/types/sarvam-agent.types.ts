@@ -50,6 +50,16 @@ export interface SarvamConnectionConfig {
   connection_id: string;
   agent_phone_number?: string;
   phone_numbers?: string[];
+  monthly_rental_paisa?: number;
+}
+
+export interface SarvamConnectionBillingInfo {
+  connectionId: string;
+  agentPhoneNumber: string;
+  monthlyRentalPaisa: number;
+  isActive: boolean;
+  nextDueDate: string | null;
+  lastBilledAt: string | null;
 }
 
 export interface SarvamWebhookConfig {

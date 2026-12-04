@@ -3,12 +3,14 @@ import type { SarvamAgentMapper } from "../../mappers/sarvam-agent.mapper";
 import type { SarvamAgentAdminResponseDTO } from "../../dto/sarvam-agent.dto";
 import { SarvamAgentNotFoundError } from "../../../domain/errors/sarvam-agent.errors";
 import type { Logger } from "../../../../../shared/logging/logger.interface";
+import type { SyncTenantTelephonyConnectionsUseCase } from "../billing/sync-tenant-telephony-connections.use-case";
 
 export class ArchiveSarvamAgentUseCase {
   constructor(
     private readonly repository: ISarvamAgentRepository,
     private readonly mapper: SarvamAgentMapper,
     private readonly logger?: Logger,
+    private readonly syncTelephonyConnections?: SyncTenantTelephonyConnectionsUseCase,
   ) {}
 
   async execute(
@@ -28,6 +30,22 @@ export class ArchiveSarvamAgentUseCase {
       archivedBy,
     });
 
-    return this.mapper.toAdminDTO(archived);
+    let billings;
+    if (this.syncTelephonyConnections && archived.apiKey?.tenantId) {
+      try {
+        billings = await this.syncTelephonyConnections.execute({
+          tenantId: archived.apiKey.tenantId,
+          triggeredBy: archivedBy,
+        });
+      } catch (err) {
+        this.logger?.error("Non-fatal telephony sync error after agent archive", err, {
+          action: "sarvam_agent.archive_billing_sync_failed",
+          agentId: id,
+          tenantId: archived.apiKey.tenantId,
+        });
+      }
+    }
+
+    return this.mapper.toAdminDTO(archived, billings);
   }
 }
