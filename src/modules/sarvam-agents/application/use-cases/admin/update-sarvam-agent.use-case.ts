@@ -182,7 +182,7 @@ export class UpdateSarvamAgentUseCase {
       }
     }
 
-    let validatedWelcomeMessage = dto.welcomeMessage;
+    const validatedWelcomeMessage = dto.welcomeMessage;
     if (validatedWelcomeMessage !== undefined) {
       if (
         validatedWelcomeMessage.customTemplate &&

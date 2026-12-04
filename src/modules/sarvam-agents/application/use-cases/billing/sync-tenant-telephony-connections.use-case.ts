@@ -30,7 +30,7 @@ export class SyncTenantTelephonyConnectionsUseCase {
   async execute(
     input: SyncTenantTelephonyConnectionsInput,
   ): Promise<SarvamTelephonyConnectionBilling[]> {
-    let syncedRows: SarvamTelephonyConnectionBilling[] = [];
+    let syncedRows: SarvamTelephonyConnectionBilling[];
     try {
       const activeConnections =
         await this.billingRepo.listActiveConnectionsForTenant(input.tenantId);
