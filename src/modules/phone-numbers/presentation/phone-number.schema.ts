@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { MAX_MONTHLY_RENTAL_PAISA } from "../../../shared/utils/telephony-billing.rules";
 
 export const createPhoneNumberSchema = z.object({
   phoneNumber: z
@@ -11,6 +12,16 @@ export const createPhoneNumberSchema = z.object({
     .default("BOLNA"),
   capabilities: z.enum(["INBOUND", "OUTBOUND", "BOTH"]).default("BOTH"),
   status: z.enum(["ACTIVE", "INACTIVE", "RELEASED"]).default("ACTIVE"),
+  monthlyRentalPaisa: z
+    .number()
+    .int("Monthly rental must be an integer in paisa")
+    .min(0, "Monthly rental cannot be negative")
+    .max(
+      MAX_MONTHLY_RENTAL_PAISA,
+      `Monthly rental cannot exceed ${MAX_MONTHLY_RENTAL_PAISA} paisa`,
+    )
+    .optional()
+    .default(0),
   tenantId: z.string().uuid("Invalid tenant ID format").optional().nullable(),
   assistantId: z
     .string()
@@ -26,6 +37,15 @@ export const updatePhoneNumberSchema = z.object({
     .optional(),
   capabilities: z.enum(["INBOUND", "OUTBOUND", "BOTH"]).optional(),
   status: z.enum(["ACTIVE", "INACTIVE", "RELEASED"]).optional(),
+  monthlyRentalPaisa: z
+    .number()
+    .int("Monthly rental must be an integer in paisa")
+    .min(0, "Monthly rental cannot be negative")
+    .max(
+      MAX_MONTHLY_RENTAL_PAISA,
+      `Monthly rental cannot exceed ${MAX_MONTHLY_RENTAL_PAISA} paisa`,
+    )
+    .optional(),
 });
 
 export const assignPhoneNumberSchema = z.object({

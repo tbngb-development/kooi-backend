@@ -10,6 +10,7 @@ export interface CreatePhoneNumberDto {
   provider?: TelephonyProviderType;
   capabilities?: PhoneCapabilityType;
   status?: PhoneStatusType;
+  monthlyRentalPaisa?: number;
   tenantId?: string;
   assistantId?: string;
 }
@@ -19,6 +20,7 @@ export interface UpdatePhoneNumberDto {
   provider?: TelephonyProviderType;
   status?: PhoneStatusType;
   capabilities?: PhoneCapabilityType;
+  monthlyRentalPaisa?: number;
 }
 
 export interface AssignPhoneNumberDto {
@@ -46,6 +48,11 @@ export interface PhoneNumberDetailDto {
   capabilities: PhoneCapabilityType;
   tenantId: string | null;
   assistantId: string | null;
+  monthlyRentalPaisa: number;
+  billingPausedAt: string | null;
+  suspendedForNonPaymentAt: string | null;
+  nextDueDate: string | null;
+  lastBilledAt: string | null;
   tenant?: {
     id: string;
     name: string;

@@ -10,11 +10,21 @@ import { DeletePhoneNumberUseCase } from "./application/use-cases/delete-phone-n
 import { GetTenantPhoneNumberUseCase } from "./application/use-cases/get-tenant-phone-number.use-case";
 import { ListTenantPhoneNumbersUseCase } from "./application/use-cases/list-tenant-phone-numbers.use-case";
 import { GetTenantAssistantsUseCase } from "./application/use-cases/get-tenant-assistants.use-case";
+import { ChargePhoneNumberRentalsUseCase } from "./application/use-cases/charge-phone-number-rentals.use-case";
+import { PhoneNumberRentalScheduler } from "./infrastructure/jobs/phone-number-rental.scheduler";
 import { AdminPhoneNumberController } from "./presentation/admin-phone-number.controller";
 import { TenantPhoneNumberController } from "./presentation/tenant-phone-number.controller";
+import type { WalletRepository } from "../wallet/application/interfaces/wallet-repository.interface";
+import type { CheckLowBalanceUseCase } from "../wallet/application/use-cases/check-low-balance.use-case";
+import type { CreditEnforcementOrchestrator } from "../wallet/application/use-cases/credit-enforcement-orchestrator";
+import type { IEmailOutboxRepository } from "../../shared/config/external/email/outbox-repository.types";
 import type { Logger } from "../../shared/logging/logger.interface";
 
 export interface PhoneNumberModuleDeps {
+  walletRepository?: WalletRepository;
+  checkLowBalance?: CheckLowBalanceUseCase;
+  creditEnforcement?: CreditEnforcementOrchestrator;
+  emailOutboxRepository?: IEmailOutboxRepository;
   logger?: Logger;
 }
 
@@ -22,27 +32,53 @@ export interface PhoneNumberModule {
   repository: IPhoneNumberRepository;
   adminController: AdminPhoneNumberController;
   tenantController: TenantPhoneNumberController;
+  useCases: {
+    chargePhoneNumberRentals?: ChargePhoneNumberRentalsUseCase;
+  };
+  schedulers: {
+    phoneNumberRental?: PhoneNumberRentalScheduler;
+  };
 }
 
 export function buildPhoneNumberModule(
   deps?: PhoneNumberModuleDeps,
 ): PhoneNumberModule {
-  const repository = new PrismaPhoneNumberRepository();
+  const repository = new PrismaPhoneNumberRepository(
+    deps?.walletRepository,
+    deps?.emailOutboxRepository,
+  );
   const log = deps?.logger?.child({ module: "phone-numbers" });
+
+  const chargePhoneNumberRentals = deps?.walletRepository
+    ? new ChargePhoneNumberRentalsUseCase(
+        repository,
+        deps.walletRepository,
+        deps.checkLowBalance,
+        deps.creditEnforcement,
+        log,
+      )
+    : undefined;
+
+  const phoneNumberRentalScheduler = chargePhoneNumberRentals
+    ? new PhoneNumberRentalScheduler(chargePhoneNumberRentals, log)
+    : undefined;
 
   const createPhoneNumberUseCase = new CreatePhoneNumberUseCase(
     repository,
     log,
+    chargePhoneNumberRentals,
   );
   const listPhoneNumbersUseCase = new ListPhoneNumbersUseCase(repository);
   const getPhoneNumberUseCase = new GetPhoneNumberUseCase(repository);
   const updatePhoneNumberUseCase = new UpdatePhoneNumberUseCase(
     repository,
     log,
+    chargePhoneNumberRentals,
   );
   const assignPhoneNumberUseCase = new AssignPhoneNumberUseCase(
     repository,
     log,
+    chargePhoneNumberRentals,
   );
   const unassignPhoneNumberUseCase = new UnassignPhoneNumberUseCase(
     repository,
@@ -80,5 +116,11 @@ export function buildPhoneNumberModule(
     repository,
     adminController,
     tenantController,
+    useCases: {
+      chargePhoneNumberRentals,
+    },
+    schedulers: {
+      phoneNumberRental: phoneNumberRentalScheduler,
+    },
   };
 }

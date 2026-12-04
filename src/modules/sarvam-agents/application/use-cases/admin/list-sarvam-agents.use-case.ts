@@ -1,4 +1,6 @@
+import type { SarvamTelephonyConnectionBilling } from "@prisma/client";
 import type { ISarvamAgentRepository } from "../../interfaces/sarvam-agent-repository.interface";
+import type { ISarvamConnectionBillingRepository } from "../../interfaces/sarvam-connection-billing-repository.interface";
 import type { SarvamAgentMapper } from "../../mappers/sarvam-agent.mapper";
 import type {
   ListSarvamAgentsQueryDTO,
@@ -9,6 +11,7 @@ export class ListSarvamAgentsUseCase {
   constructor(
     private readonly repository: ISarvamAgentRepository,
     private readonly mapper: SarvamAgentMapper,
+    private readonly billingRepo?: ISarvamConnectionBillingRepository,
   ) {}
 
   async execute(
@@ -26,10 +29,37 @@ export class ListSarvamAgentsUseCase {
       tenantId: query.tenantId?.trim(),
     });
 
+    const billingsByTenant = new Map<
+      string,
+      SarvamTelephonyConnectionBilling[]
+    >();
+    if (this.billingRepo && items.length > 0) {
+      const tenantIds = Array.from(
+        new Set(
+          items
+            .map((a) => a.apiKey?.tenantId)
+            .filter((tid): tid is string => Boolean(tid)),
+        ),
+      );
+      const allBillings = await this.billingRepo.findActiveByTenantIds(tenantIds);
+      for (const b of allBillings) {
+        const list = billingsByTenant.get(b.tenantId) ?? [];
+        list.push(b);
+        billingsByTenant.set(b.tenantId, list);
+      }
+    }
+
     const totalPages = Math.ceil(total / limit);
 
     return {
-      items: items.map((agent) => this.mapper.toAdminDTO(agent)),
+      items: items.map((agent) =>
+        this.mapper.toAdminDTO(
+          agent,
+          agent.apiKey?.tenantId
+            ? billingsByTenant.get(agent.apiKey.tenantId)
+            : undefined,
+        ),
+      ),
       pagination: {
         page,
         limit,

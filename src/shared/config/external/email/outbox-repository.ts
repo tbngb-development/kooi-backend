@@ -1,4 +1,4 @@
-import type { EmailOutbox } from "@prisma/client";
+import type { EmailOutbox, Prisma } from "@prisma/client";
 import prisma from "../../database/prisma";
 import type {
   EmailFailure,
@@ -10,9 +10,13 @@ import type {
 export type { EmailFailure, EnqueueEmailInput, IEmailOutboxRepository, PendingEmail };
 
 export class PrismaEmailOutboxRepository implements IEmailOutboxRepository {
-  async enqueue(input: EnqueueEmailInput): Promise<EmailOutbox> {
+  async enqueue(
+    input: EnqueueEmailInput,
+    tx?: Prisma.TransactionClient,
+  ): Promise<EmailOutbox> {
+    const client = tx ?? prisma;
     try {
-      return await prisma.emailOutbox.create({
+      return await client.emailOutbox.create({
         data: {
           idempotencyKey: input.idempotencyKey,
           toEmail: input.to,
@@ -24,7 +28,7 @@ export class PrismaEmailOutboxRepository implements IEmailOutboxRepository {
       if ((err as { code?: string }).code !== "P2002") throw err;
 
       // Replay: return the existing row so the caller sees the same envelope.
-      const existing = await prisma.emailOutbox.findUnique({
+      const existing = await client.emailOutbox.findUnique({
         where: { idempotencyKey: input.idempotencyKey },
       });
       if (!existing) throw err;

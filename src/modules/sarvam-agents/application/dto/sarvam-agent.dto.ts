@@ -7,6 +7,7 @@ import type {
   SarvamOutputVariable,
   EffectiveSarvamVariable,
   SarvamConnectionConfig,
+  SarvamConnectionBillingInfo,
   SarvamRetryConfig,
   SarvamAgentGoal,
   SarvamAllowedSchedule,
@@ -80,6 +81,7 @@ export interface SarvamAgentAdminResponseDTO {
   welcomeMessage: WelcomeMessageConfig;
   outputVariables: SarvamOutputVariable[];
   connectionConfigs: SarvamConnectionConfig[];
+  connectionBillings?: SarvamConnectionBillingInfo[];
   retryConfig: SarvamRetryConfig;
   allowedSchedule?: SarvamAllowedSchedule;
   allowTenantVisible: boolean;

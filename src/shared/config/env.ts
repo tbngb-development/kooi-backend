@@ -56,6 +56,10 @@ export const env = {
     webhookSecret:
       process.env.SARVAM_WEBHOOK_SECRET ||
       "kooi-sarvam-secret",
+    telephonyRentalSchedulerEnabled:
+      process.env.TELEPHONY_RENTAL_SCHEDULER_ENABLED !== undefined
+        ? process.env.TELEPHONY_RENTAL_SCHEDULER_ENABLED === "true"
+        : (process.env.NODE_ENV || "development") === "production",
   },
 
   webhook: {
@@ -108,10 +112,10 @@ export const env = {
   },
 
   contact: {
-    salesEmail: process.env.CONTACT_SALES_EMAIL || "sales@kooi.io",
-    supportEmail: process.env.CONTACT_SUPPORT_EMAIL || "support@kooi.io",
-    demoEmail: process.env.CONTACT_DEMO_EMAIL || "demo@kooi.io",
-    bugReportEmail: process.env.CONTACT_BUG_REPORT_EMAIL || "bugs@kooi.io",
+    salesEmail: process.env.CONTACT_SALES_EMAIL || "sales@kooi.in",
+    supportEmail: process.env.CONTACT_SUPPORT_EMAIL || "support@kooi.in",
+    demoEmail: process.env.CONTACT_DEMO_EMAIL || "sales@kooi.in",
+    bugReportEmail: process.env.CONTACT_BUG_REPORT_EMAIL || "support@kooi.in",
   },
 
   razorpay: {

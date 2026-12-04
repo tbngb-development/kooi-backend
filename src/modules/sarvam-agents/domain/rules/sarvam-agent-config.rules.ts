@@ -12,6 +12,8 @@ import type {
   SarvamVariableInputType,
 } from "../types/sarvam-agent.types";
 
+export const MAX_MONTHLY_RENTAL_PAISA = 100_000_000; // ₹10,00,000 / month
+
 export function validateConnectionConfigs(
   configs: unknown,
 ): SarvamConnectionConfig[] {
@@ -25,6 +27,7 @@ export function validateConnectionConfigs(
   }
 
   const cleaned: SarvamConnectionConfig[] = [];
+  const seenPairs = new Set<string>();
   for (let i = 0; i < configs.length; i++) {
     const entry = configs[i];
     if (typeof entry !== "object" || entry === null || Array.isArray(entry)) {
@@ -36,10 +39,13 @@ export function validateConnectionConfigs(
       ]);
     }
 
-    const { connection_id, agent_phone_number, phone_numbers, ...extra } = entry as Record<
-      string,
-      unknown
-    >;
+    const {
+      connection_id,
+      agent_phone_number,
+      phone_numbers,
+      monthly_rental_paisa,
+      ...extra
+    } = entry as Record<string, unknown>;
 
     if (Object.keys(extra).length > 0) {
       throw new ValidationError([
@@ -68,15 +74,49 @@ export function validateConnectionConfigs(
       ]);
     }
 
+    let resolvedRentalPaisa: number | undefined;
+    if (monthly_rental_paisa !== undefined && monthly_rental_paisa !== null) {
+      if (
+        typeof monthly_rental_paisa !== "number" ||
+        !Number.isInteger(monthly_rental_paisa) ||
+        monthly_rental_paisa < 0 ||
+        monthly_rental_paisa > MAX_MONTHLY_RENTAL_PAISA
+      ) {
+        throw new ValidationError([
+          {
+            field: `connectionConfigs[${i}].monthly_rental_paisa`,
+            message: `monthly_rental_paisa must be an integer between 0 and ${MAX_MONTHLY_RENTAL_PAISA} paisa.`,
+          },
+        ]);
+      }
+      resolvedRentalPaisa = monthly_rental_paisa;
+    }
+
+    const trimmedConnId = connection_id.trim();
+    const trimmedPhone = agent_phone_number.trim();
+    const pairKey = `${trimmedConnId}::${trimmedPhone}`;
+    if (seenPairs.has(pairKey)) {
+      throw new ValidationError([
+        {
+          field: `connectionConfigs[${i}]`,
+          message: `Duplicate connection configuration for connection_id '${trimmedConnId}' and phone '${trimmedPhone}'.`,
+        },
+      ]);
+    }
+    seenPairs.add(pairKey);
+
     const resolvedPhoneNumbers: string[] =
       Array.isArray(phone_numbers) && phone_numbers.length > 0
         ? phone_numbers.map((p) => String(p).trim()).filter(Boolean)
-        : [agent_phone_number.trim()];
+        : [trimmedPhone];
 
     cleaned.push({
-      connection_id: connection_id.trim(),
-      agent_phone_number: agent_phone_number.trim(),
+      connection_id: trimmedConnId,
+      agent_phone_number: trimmedPhone,
       phone_numbers: resolvedPhoneNumbers,
+      ...(resolvedRentalPaisa !== undefined && {
+        monthly_rental_paisa: resolvedRentalPaisa,
+      }),
     });
   }
 
