@@ -1,7 +1,9 @@
 // modules/calls/presentation/tenant-call.controller.ts
 
+import axios from "axios";
 import type { Request, Response, NextFunction } from "express";
 import type { AuthRequest, TenantAuthContext } from "../../../shared/types";
+import { AppError, NotFoundError } from "../../../shared/errors";
 import type {
   ListCallsQuery,
   GetCallStatsQuery,
@@ -273,6 +275,94 @@ export class TenantCallController {
         callId,
       });
       sendSuccess(res, data, 200, "Call stopped successfully");
+    } catch (err) {
+      next(err);
+    }
+  };
+
+  downloadRecording = async (
+    req: Request,
+    res: Response,
+    next: NextFunction,
+  ): Promise<void> => {
+    try {
+      const { tenantId } = (req as AuthRequest).user as TenantAuthContext;
+      const callId = param(req, "id");
+      const call = await this.getCallDetailsUseCase.execute(tenantId, callId);
+
+      if (!call.recording) {
+        throw new NotFoundError("Call recording");
+      }
+
+      let parsedUrl: URL;
+      try {
+        parsedUrl = new URL(call.recording);
+      } catch {
+        throw new AppError(
+          HttpStatus.BAD_REQUEST,
+          "Invalid recording URL",
+          "INVALID_RECORDING_URL",
+        );
+      }
+
+      if (parsedUrl.protocol !== "https:" && parsedUrl.protocol !== "http:") {
+        throw new AppError(
+          HttpStatus.BAD_REQUEST,
+          "Unsupported recording URL protocol",
+          "INVALID_RECORDING_URL",
+        );
+      }
+
+      const upstream = await axios.get<NodeJS.ReadableStream>(
+        parsedUrl.toString(),
+        {
+          responseType: "stream",
+          timeout: 30_000,
+        },
+      );
+
+      const upstreamType = String(
+        upstream.headers["content-type"] ?? "",
+      ).toLowerCase();
+      const isWav =
+        parsedUrl.pathname.toLowerCase().endsWith(".wav") ||
+        upstreamType.includes("wav");
+      const ext = isWav ? "wav" : "mp3";
+      const contentType =
+        upstreamType && upstreamType.startsWith("audio/")
+          ? upstreamType
+          : isWav
+            ? "audio/wav"
+            : "audio/mpeg";
+
+      const idSlice =
+        call.id.replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 8) || "call";
+      const safeName = (call.lead?.name ?? "")
+        .trim()
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, "-")
+        .replace(/^-+|-+$/g, "")
+        .slice(0, 48)
+        .replace(/-+$/g, "");
+      const filename = safeName ? `${safeName}-${idSlice}.${ext}` : `${idSlice}.${ext}`;
+
+      res.status(HttpStatus.OK);
+      res.setHeader("Content-Type", contentType);
+      res.setHeader(
+        "Content-Disposition",
+        `attachment; filename="${filename}"`,
+      );
+      res.setHeader("Cache-Control", "private, no-store");
+
+      const stream = upstream.data;
+      stream.on("error", (streamErr: unknown) => {
+        if (!res.headersSent) {
+          next(streamErr);
+        } else {
+          res.destroy();
+        }
+      });
+      stream.pipe(res);
     } catch (err) {
       next(err);
     }
