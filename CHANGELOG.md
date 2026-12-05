@@ -2,6 +2,28 @@
 
 All notable changes to the KOOI backend are documented here.
 
+## [2.4.0] - TBD
+
+Coordinated platform release with `FRONTEND` v2.4.0. Staging validation is pending; do not tag until QA passes.
+
+### Added
+
+- Monthly rental billing for Sarvam telephony connections and assigned phone numbers, debited strictly from `Wallet.cashBalance` with `TELEPHONY_RENTAL` transaction source.
+- Dunning guard, pause/resume handling, and durable rental email notifications for unpaid telephony rental cycles.
+- Tenant call recording download streaming endpoint with tenant-scoped authorization.
+- New additive migrations for telephony connection billing, dunning/pause state, and phone-number rental fields.
+
+### Changed
+
+- New 15-minute rental schedulers for Sarvam connections and phone numbers, gated by `TELEPHONY_RENTAL_SCHEDULER_ENABLED`.
+- Sarvam agent admin APIs expose monthly rental configuration and next due dates.
+- Wallet transaction types include `TELEPHONY_RENTAL`.
+- `package.json` and `package-lock.json` bumped to `2.4.0`.
+
+### Fixed
+
+- Lint errors in Sarvam agent update and connection-sync use cases.
+
 ## [Unreleased]
 
 Post-v2.0.0 updates. See [`../Docs/POST_V2_UPDATES.md`](../Docs/POST_V2_UPDATES.md) for the shared change note, QA checklist, and deploy guide.
