@@ -188,7 +188,9 @@ describe("Campaign Agent Listing - Provider-Aware Agent Resolution", () => {
         },
         include: {
           apiKey: true,
-          goals: true,
+          goals: {
+            orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }],
+          },
           overrides: {
             where: { tenantId },
           },

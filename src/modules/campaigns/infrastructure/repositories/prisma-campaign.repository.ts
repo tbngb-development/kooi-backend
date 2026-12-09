@@ -1309,9 +1309,18 @@ export class PrismaCampaignRepository implements CampaignRepository {
         displayName: true,
         outputVariableName: true,
         expectedValue: true,
+        agentGoal: {
+          select: {
+            sortOrder: true,
+          },
+        },
       },
       orderBy: { createdAt: "asc" },
     });
+
+    campaignGoals.sort(
+      (a, b) => (a.agentGoal?.sortOrder ?? 0) - (b.agentGoal?.sortOrder ?? 0),
+    );
 
     const callWhere: Prisma.CallWhereInput = {
       campaignId,
@@ -1440,7 +1449,9 @@ export class PrismaCampaignRepository implements CampaignRepository {
       },
       include: {
         apiKey: true,
-        goals: true,
+        goals: {
+          orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }],
+        },
         overrides: {
           where: { tenantId },
         },

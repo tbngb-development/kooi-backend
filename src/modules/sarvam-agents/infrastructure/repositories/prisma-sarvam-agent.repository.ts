@@ -24,8 +24,10 @@ export class PrismaSarvamAgentRepository implements ISarvamAgentRepository {
         },
       },
     },
-    goals: true,
-  } as const;
+    goals: {
+      orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }],
+    },
+  } satisfies Prisma.SarvamAgentInclude;
 
   async create(
     data: CreateSarvamAgentRecord,
@@ -59,6 +61,7 @@ export class PrismaSarvamAgentRepository implements ISarvamAgentRepository {
                 outputVariableName: g.outputVariableName,
                 expectedValue: g.expectedValue,
                 displayName: g.displayName,
+                sortOrder: g.sortOrder ?? 0,
               })),
             },
           }),
@@ -95,6 +98,7 @@ export class PrismaSarvamAgentRepository implements ISarvamAgentRepository {
                 outputVariableName: goal.outputVariableName,
                 expectedValue: goal.expectedValue,
                 displayName: goal.displayName,
+                sortOrder: goal.sortOrder ?? 0,
               },
             });
           } else {
@@ -104,6 +108,7 @@ export class PrismaSarvamAgentRepository implements ISarvamAgentRepository {
                 outputVariableName: goal.outputVariableName,
                 expectedValue: goal.expectedValue,
                 displayName: goal.displayName,
+                sortOrder: goal.sortOrder ?? 0,
               },
             });
           }
@@ -277,11 +282,16 @@ export class PrismaSarvamAgentRepository implements ISarvamAgentRepository {
   async findAccessibleForTenant(
     id: string,
     tenantId: string,
-  ): Promise<SarvamAgent | null> {
+  ) {
     return prisma.sarvamAgent.findFirst({
       where: {
         id,
         ...this.tenantAccessibleWhere(tenantId),
+      },
+      include: {
+        goals: {
+          orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }],
+        },
       },
     });
   }
@@ -351,6 +361,7 @@ export class PrismaSarvamAgentRepository implements ISarvamAgentRepository {
                   outputVariableName: g.outputVariableName,
                   expectedValue: g.expectedValue,
                   displayName: g.displayName,
+                  sortOrder: g.sortOrder ?? 0,
                 })),
               },
             }),

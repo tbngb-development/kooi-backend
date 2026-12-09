@@ -74,6 +74,10 @@ export interface ListSarvamAgentsFilter {
   tenantId?: string;
 }
 
+export type SarvamAgentWithGoals = SarvamAgent & {
+  goals?: SarvamAgentGoal[];
+};
+
 export interface ISarvamAgentRepository {
   create(data: CreateSarvamAgentRecord): Promise<SarvamAgentWithApiKeyAndTenant>;
   update(
@@ -95,7 +99,7 @@ export interface ISarvamAgentRepository {
   findAccessibleForTenant(
     id: string,
     tenantId: string,
-  ): Promise<SarvamAgent | null>;
+  ): Promise<SarvamAgentWithGoals | null>;
   existsForApiKeyAndAppId(
     apiKeyId: string,
     appId: string,

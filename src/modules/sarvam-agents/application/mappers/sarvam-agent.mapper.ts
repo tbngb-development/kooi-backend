@@ -3,7 +3,10 @@ import type {
   SarvamAgentTenantOverride,
   SarvamTelephonyConnectionBilling,
 } from "@prisma/client";
-import type { SarvamAgentWithApiKeyAndTenant } from "../interfaces/sarvam-agent-repository.interface";
+import type {
+  SarvamAgentWithApiKeyAndTenant,
+  SarvamAgentWithGoals,
+} from "../interfaces/sarvam-agent-repository.interface";
 import { normalizeVariableOptions } from "../../../../shared/utils/variable-options";
 import type {
   SarvamAgentVariable,
@@ -16,6 +19,7 @@ import type {
   SarvamRetryConfig,
   SarvamAllowedSchedule,
   SarvamAudioRecording,
+  SarvamAgentGoal,
 } from "../../domain/types/sarvam-agent.types";
 import { validateSarvamRetryConfig } from "../../domain/rules/sarvam-retry-config.rules";
 import type {
@@ -301,6 +305,21 @@ export class SarvamAgentMapper {
     return recordings;
   }
 
+  private mapGoals(goals?: SarvamAgentGoal[]): SarvamAgentGoal[] {
+    return [...(goals || [])]
+      .sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0))
+      .map((g) => ({
+        id: g.id,
+        agentId: g.agentId,
+        outputVariableName: g.outputVariableName,
+        expectedValue: g.expectedValue,
+        displayName: g.displayName,
+        sortOrder: g.sortOrder ?? 0,
+        createdAt: g.createdAt,
+        updatedAt: g.updatedAt,
+      }));
+  }
+
   toAdminDTO(
     agent: SarvamAgentWithApiKeyAndTenant,
     billings?: SarvamTelephonyConnectionBilling[],
@@ -361,15 +380,7 @@ export class SarvamAgentMapper {
       allowedSchedule: this.parseAllowedSchedule(agent.allowedSchedule),
       allowTenantVisible: agent.allowTenantVisible,
       status: agent.status as "ACTIVE" | "ARCHIVED",
-      goals: (agent.goals || []).map((g) => ({
-        id: g.id,
-        agentId: g.agentId,
-        outputVariableName: g.outputVariableName,
-        expectedValue: g.expectedValue,
-        displayName: g.displayName,
-        createdAt: g.createdAt,
-        updatedAt: g.updatedAt,
-      })),
+      goals: this.mapGoals(agent.goals),
       createdBy: agent.createdBy,
       createdAt: agent.createdAt.toISOString(),
       updatedAt: agent.updatedAt.toISOString(),
@@ -415,7 +426,7 @@ export class SarvamAgentMapper {
   }
 
   toTenantDetailDTO(
-    agent: SarvamAgent,
+    agent: SarvamAgentWithGoals,
     override?: SarvamAgentTenantOverride | null,
   ): TenantSarvamAgentDetailDTO {
     const rawVariables = this.parseAgentVariables(agent.agentVariables);
@@ -486,6 +497,7 @@ export class SarvamAgentMapper {
         isOverridden: hasCustomWelcome,
       },
       variables: effectiveVariables,
+      goals: this.mapGoals(agent.goals),
       createdAt: agent.createdAt.toISOString(),
       updatedAt: agent.updatedAt.toISOString(),
     };
