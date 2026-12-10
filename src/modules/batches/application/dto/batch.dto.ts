@@ -1,6 +1,9 @@
 import type { VoiceProvider } from "@prisma/client";
 import type { RetryConfig } from "../../../../shared/types/bolna.types";
+import type { SarvamCampaignRetryOverride } from "../../../sarvam-agents/domain/types/sarvam-agent.types";
 import { type LeadBatchEntityData } from "../../domain/entities/lead-batch.entity";
+
+export type BatchRetryConfig = RetryConfig | SarvamCampaignRetryOverride;
 
 export interface CreateBatchData {
   name?: string | null;
@@ -10,7 +13,7 @@ export interface CreateBatchData {
   sarvamCohortId?: string | null;
   fileName: string;
   totalLeads?: number;
-  retryConfig?: RetryConfig;
+  retryConfig?: BatchRetryConfig;
   termsAccepted: boolean;
   termsAcceptedAt: Date;
   termsVersion: string;
@@ -22,7 +25,7 @@ export interface CreateBatchInput {
   campaignId: string;
   fileBuffer: Buffer;
   fileName: string;
-  retryConfig?: RetryConfig;
+  retryConfig?: BatchRetryConfig;
   scheduledAt?: string;
   runImmediately?: boolean;
   termsAccepted: boolean;
@@ -114,7 +117,7 @@ export interface CreateManualBatchInput {
   tenantId: string;
   campaignId: string;
   leads: ManualLeadInput[];
-  retryConfig?: RetryConfig;
+  retryConfig?: BatchRetryConfig;
   scheduledAt?: string;
   runImmediately?: boolean;
   termsAccepted: boolean;

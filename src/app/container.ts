@@ -420,6 +420,7 @@ export function buildContainer(): AppContainer {
     checkBalanceForBatch: wallet.useCases.checkBalanceForBatch,
     logger,
     sarvamCohortClient,
+    sarvamCampaignClient,
     sarvamEncryptionService: sarvamApiKeys.encryptionService,
     syncCampaignLifecycle: campaigns.useCases.syncSarvamCampaignLifecycle,
     callingWindowService: campaigns.useCases.callingWindow,

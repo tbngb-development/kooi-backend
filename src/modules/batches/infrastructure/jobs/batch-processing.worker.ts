@@ -6,13 +6,24 @@ import type { CampaignRepository } from "../../../campaigns/application/interfac
 import type { PlanRepository } from "../../../plans/application/interfaces/plan-repository.interface";
 import type { BolnaBatchProvider } from "../../application/interfaces/bolna-batch-provider.interface";
 import type { ISarvamCohortClient } from "../../application/interfaces/sarvam-cohort-client.interface";
+import type {
+  ISarvamCampaignClient,
+  SarvamCampaignAppConfig,
+} from "../../../campaigns/infrastructure/clients/sarvam-campaign.client";
 import type { ISarvamApiKeyEncryptionService } from "../../../sarvam-api-keys/application/interfaces/sarvam-api-key-encryption.interface";
 import type { FileStorageProvider } from "../../../../shared/config/external/storage/file-storage.interface";
 import { SarvamCohortTransformer } from "../sarvam-cohort-transformer";
 import type {
   SarvamAgentVariable,
+  SarvamCampaignRetryOverride,
   WelcomeMessageConfig,
 } from "../../../sarvam-agents/domain/types/sarvam-agent.types";
+import {
+  areSarvamRetryConfigsEqual,
+  sanitizeSarvamRetryConfigForProvider,
+} from "../../../sarvam-agents/domain/rules/sarvam-retry-config.rules";
+import { mapSarvamCampaignStatusToKooi } from "../../../campaigns/domain/rules/sarvam-status-mapper";
+import type { BatchRetryConfig } from "../../application/dto/batch.dto";
 import type { LeadBatchEntityData } from "../../domain/entities/lead-batch.entity";
 import type { PendingLeadRow } from "../../application/interfaces/batch-repository.interface";
 import type { Logger } from "../../../../shared/logging/logger.interface";
@@ -33,6 +44,7 @@ import {
   toBolnaISO,
   parseBolnaScheduledTime,
 } from "../../../../shared/utils/bolna-date";
+import { HttpStatus } from "../../../../shared/constants/http-status";
 import type { RetryConfig } from "../../../../shared/types/bolna.types";
 import { toUserFriendlyError } from "../../domain/rules/batch-error-messages";
 import { AppError } from "../../../../shared/errors/app.error";
@@ -60,8 +72,13 @@ export interface BatchJobData {
   fileName: string;
   scheduledAt: string | null;
   runImmediately: boolean;
-  retryConfig: RetryConfig | null;
+  retryConfig: BatchRetryConfig | null;
   termsVersion: string;
+}
+
+export interface CampaignLockProvider {
+  acquire(key: string, token: string, ttlMs: number): Promise<boolean>;
+  release(key: string, token: string): Promise<void>;
 }
 
 const CHUNK_SIZE = 500;
@@ -103,6 +120,8 @@ export class BatchProcessingWorker {
     private readonly tenantNameRepo?: TenantNameRepository,
     private readonly notifications: IDiscordEventsPublisher = noopDiscordEventsPublisher,
     private readonly callingWindowService?: CallingWindowService,
+    private readonly sarvamCampaignClient?: ISarvamCampaignClient,
+    private readonly campaignLockProvider?: CampaignLockProvider,
   ) {
     this.log = logger?.child({ component: "BatchProcessingWorker" });
     this.sarvamCohortTransformer = new SarvamCohortTransformer();
@@ -364,6 +383,7 @@ export class BatchProcessingWorker {
           fileName,
           scheduledAt,
           runImmediately,
+          retryConfig,
           pendingLeads,
           existingBatch,
           uploadStats: { totalRows: totalUploadedRows },
@@ -459,7 +479,7 @@ export class BatchProcessingWorker {
         agentId: campaign.assistant.platformAgent.bolnaId,
         csvBuffer: transformedBuffer,
         fileName: bolnaFileName,
-        retryConfig: retryConfig ?? undefined,
+        retryConfig: (retryConfig as RetryConfig | null) ?? undefined,
         fromPhoneNumbers:
           outboundPhones.length > 0 ? outboundPhones : undefined,
         webhookUrl,
@@ -668,6 +688,7 @@ export class BatchProcessingWorker {
     fileName: string;
     scheduledAt: string | null;
     runImmediately: boolean;
+    retryConfig?: BatchRetryConfig | null;
     pendingLeads: PendingLeadRow[];
     existingBatch: LeadBatchEntityData;
     uploadStats: { totalRows: number };
@@ -680,6 +701,7 @@ export class BatchProcessingWorker {
       fileName,
       scheduledAt,
       runImmediately,
+      retryConfig,
       pendingLeads,
       existingBatch,
       uploadStats,
@@ -864,6 +886,16 @@ export class BatchProcessingWorker {
       await this.batchRepo.recalculateCampaignStats(campaignId);
       return;
     }
+
+    await this.syncSarvamRetryConfigBeforeCohortUpload({
+      tenantId,
+      campaignId,
+      batchId,
+      campaign: campaignBeforeUpload,
+      sarvamAgent,
+      decryptedApiKey,
+      requestedRetryConfig: retryConfig ?? null,
+    });
 
     this.log?.info("Uploading cohort to Sarvam AI", {
       action: "batch.worker.sarvam_upload",
@@ -1327,6 +1359,317 @@ export class BatchProcessingWorker {
         tenantId: input.tenantId,
         campaignId: input.campaignId,
         batchId: input.batchId,
+      });
+    }
+  }
+
+  private async getLockProvider(): Promise<CampaignLockProvider> {
+    if (this.campaignLockProvider) {
+      return this.campaignLockProvider;
+    }
+    // Use CommonJS require instead of dynamic import() because ts-node under
+    // Node16 module mode throws "A dynamic import callback was not specified."
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const redisMod = require("../../../../shared/config/database/redis") as {
+      default?: {
+        set: (
+          key: string,
+          val: string,
+          mode: string,
+          ttl: number,
+          flag: string,
+        ) => Promise<string | null>;
+        get: (key: string) => Promise<string | null>;
+        del: (key: string) => Promise<number>;
+      };
+    };
+    const redis = (redisMod.default ?? redisMod) as {
+      set: (
+        key: string,
+        val: string,
+        mode: string,
+        ttl: number,
+        flag: string,
+      ) => Promise<string | null>;
+      get: (key: string) => Promise<string | null>;
+      del: (key: string) => Promise<number>;
+    };
+    return {
+      acquire: async (key: string, token: string, ttlMs: number) => {
+        const res = await redis.set(key, token, "PX", ttlMs, "NX");
+        return res === "OK";
+      },
+      release: async (key: string, token: string) => {
+        const current = await redis.get(key);
+        if (current === token) {
+          await redis.del(key);
+        }
+      },
+    };
+  }
+
+  private async syncSarvamRetryConfigBeforeCohortUpload(params: {
+    tenantId: string;
+    campaignId: string;
+    batchId: string;
+    campaign: NonNullable<
+      Awaited<ReturnType<CampaignRepository["findByIdWithRelations"]>>
+    >;
+    sarvamAgent: NonNullable<
+      Awaited<ReturnType<CampaignRepository["findSarvamAgentWithApiKey"]>>
+    >;
+    decryptedApiKey: string;
+    requestedRetryConfig: BatchRetryConfig | null;
+  }): Promise<void> {
+    const {
+      tenantId,
+      campaignId,
+      batchId,
+      campaign,
+      sarvamAgent,
+      decryptedApiKey,
+      requestedRetryConfig,
+    } = params;
+
+    if (!requestedRetryConfig) {
+      return;
+    }
+
+    const requestedOverride =
+      requestedRetryConfig as unknown as SarvamCampaignRetryOverride;
+    const currentCampaignOverride = campaign.defaultRetryConfig as
+      | SarvamCampaignRetryOverride
+      | null
+      | undefined;
+
+    if (areSarvamRetryConfigsEqual(currentCampaignOverride, requestedOverride)) {
+      this.log?.info("Sarvam batch retryConfig matches campaign config, skipping update", {
+        action: "batch.worker.sarvam_retry_unchanged",
+        batchId,
+        campaignId,
+      });
+      return;
+    }
+
+    if (!this.sarvamCampaignClient) {
+      throw new AppError(
+        HttpStatus.INTERNAL_SERVER_ERROR,
+        "Sarvam campaign client is not configured to update retry configuration.",
+        "SARVAM_CLIENT_NOT_CONFIGURED",
+      );
+    }
+
+    const sarvamCampaignId = campaign.sarvamCampaignId;
+    if (!sarvamCampaignId) {
+      throw new AppError(
+        HttpStatus.BAD_REQUEST,
+        "Campaign does not have an external Sarvam campaign ID.",
+        "MISSING_SARVAM_METADATA",
+      );
+    }
+
+    const lockProvider = await this.getLockProvider();
+    const lockKey = `sarvam:campaign:retry-lock:${campaignId}`;
+    const lockTtlMs = 60_000;
+    let acquired = false;
+
+    for (let attempt = 0; attempt < 30; attempt++) {
+      acquired = await lockProvider.acquire(lockKey, batchId, lockTtlMs);
+      if (acquired) break;
+      await new Promise((r) => setTimeout(r, 500));
+    }
+
+    if (!acquired) {
+      throw new AppError(
+        HttpStatus.CONFLICT,
+        "Another batch is currently updating this Sarvam campaign's retry configuration. Please retry.",
+        "SARVAM_CAMPAIGN_LOCK_TIMEOUT",
+      );
+    }
+
+    const orgId = sarvamAgent.apiKey.organizationId;
+    const workspaceId = sarvamAgent.apiKey.workspaceId;
+
+    try {
+      const liveCampaign = await this.sarvamCampaignClient.getCampaign(
+        orgId,
+        workspaceId,
+        sarvamCampaignId,
+        decryptedApiKey,
+      );
+      const liveStatus = liveCampaign.status?.toLowerCase();
+
+      if (liveStatus === "ended" || liveStatus === "cancelled") {
+        throw new AppError(
+          HttpStatus.BAD_REQUEST,
+          `Cannot update retry configuration for Sarvam campaign in '${liveCampaign.status}' status.`,
+          "SARVAM_CAMPAIGN_TERMINAL",
+        );
+      }
+
+      if (
+        liveStatus !== "active" &&
+        liveStatus !== "scheduled" &&
+        liveStatus !== "paused"
+      ) {
+        throw new AppError(
+          HttpStatus.BAD_REQUEST,
+          `Unsupported Sarvam campaign status '${liveCampaign.status}' for retry configuration update.`,
+          "SARVAM_CAMPAIGN_UNSUPPORTED_STATUS",
+        );
+      }
+
+      const webhookSecret = env.sarvam.webhookSecret;
+      const baseWebhookUrl = env.webhook.baseUrl
+        ? `${env.webhook.baseUrl}/api/webhooks/sarvam`
+        : "https://api.kooi.in/api/webhooks/sarvam";
+      const webhookUrl = webhookSecret
+        ? `${baseWebhookUrl}?secret=${encodeURIComponent(webhookSecret)}`
+        : baseWebhookUrl;
+
+      const appConfig: SarvamCampaignAppConfig = {
+        app_id: sarvamAgent.appId,
+        app_type: "agent",
+        app_version: sarvamAgent.appVersion,
+        attempts_per_second: sarvamAgent.attemptsPerSecond ?? 1,
+        connection_configs: (
+          (sarvamAgent.connectionConfigs as Array<{
+            connection_id: string;
+            agent_phone_number?: string;
+            phone_numbers?: string[];
+          }>) ?? []
+        ).map((cfg) => ({
+          connection_id: cfg.connection_id,
+          agent_phone_number:
+            cfg.agent_phone_number || cfg.phone_numbers?.[0] || "",
+          phone_numbers:
+            Array.isArray(cfg.phone_numbers) && cfg.phone_numbers.length > 0
+              ? cfg.phone_numbers
+              : cfg.agent_phone_number
+                ? [cfg.agent_phone_number]
+                : [],
+        })),
+        retry_config: sanitizeSarvamRetryConfigForProvider({
+          max_retries: requestedOverride.max_retries ?? 0,
+          retry_interval_minutes: requestedOverride.retry_interval_minutes,
+          retry_on: requestedOverride.retry_on,
+        }),
+        webhook_config: {
+          url: webhookUrl,
+          metadata: {
+            tenantId,
+            campaignId,
+            secret: webhookSecret,
+          },
+        },
+      };
+
+      this.log?.info("Updating Sarvam campaign retry configuration for batch", {
+        action: "batch.worker.sarvam_retry_sync.start",
+        batchId,
+        campaignId,
+        sarvamCampaignId,
+        liveStatus: liveCampaign.status,
+      });
+
+      let finalSarvamStatus = liveCampaign.status;
+
+      if (liveStatus === "active") {
+        await this.sarvamCampaignClient.updateStatus(
+          orgId,
+          workspaceId,
+          sarvamCampaignId,
+          decryptedApiKey,
+          "pause",
+        );
+
+        try {
+          await this.sarvamCampaignClient.updateCampaign(
+            orgId,
+            workspaceId,
+            sarvamCampaignId,
+            decryptedApiKey,
+            { app_config: appConfig },
+          );
+        } catch (patchErr) {
+          this.log?.error(
+            "Sarvam updateCampaign failed after pause; attempting best-effort resume",
+            patchErr,
+            {
+              action: "batch.worker.sarvam_retry_sync.patch_failed",
+              batchId,
+              campaignId,
+              sarvamCampaignId,
+            },
+          );
+          await this.sarvamCampaignClient
+            .updateStatus(
+              orgId,
+              workspaceId,
+              sarvamCampaignId,
+              decryptedApiKey,
+              "resume",
+            )
+            .catch((resumeErr) => {
+              this.log?.error(
+                "Best-effort Sarvam campaign resume failed after patch error",
+                resumeErr,
+                {
+                  action: "batch.worker.sarvam_retry_sync.rollback_resume_failed",
+                  batchId,
+                  campaignId,
+                  sarvamCampaignId,
+                },
+              );
+            });
+          throw patchErr;
+        }
+
+        const resumed = await this.sarvamCampaignClient.updateStatus(
+          orgId,
+          workspaceId,
+          sarvamCampaignId,
+          decryptedApiKey,
+          "resume",
+        );
+        finalSarvamStatus = resumed.status;
+      } else {
+        const updatedRemote = await this.sarvamCampaignClient.updateCampaign(
+          orgId,
+          workspaceId,
+          sarvamCampaignId,
+          decryptedApiKey,
+          { app_config: appConfig },
+        );
+        finalSarvamStatus = updatedRemote.status;
+      }
+
+      await this.campaignRepo.update(tenantId, campaignId, {
+        defaultRetryConfig:
+          requestedOverride as unknown as Record<string, unknown>,
+      });
+
+      await this.campaignRepo.updateSarvamStatus(
+        campaignId,
+        finalSarvamStatus,
+        mapSarvamCampaignStatusToKooi(finalSarvamStatus),
+      );
+
+      this.log?.info("Sarvam campaign retry configuration updated for batch", {
+        action: "batch.worker.sarvam_retry_sync.complete",
+        batchId,
+        campaignId,
+        sarvamCampaignId,
+        finalSarvamStatus,
+      });
+    } finally {
+      await lockProvider.release(lockKey, batchId).catch((releaseErr) => {
+        this.log?.warn("Failed to release Sarvam campaign retry lock", {
+          action: "batch.worker.sarvam_retry_sync.lock_release_failed",
+          batchId,
+          campaignId,
+          error: (releaseErr as Error).message,
+        });
       });
     }
   }

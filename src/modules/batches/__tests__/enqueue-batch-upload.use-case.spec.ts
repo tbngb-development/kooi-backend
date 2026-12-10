@@ -4,6 +4,7 @@ import {
   CampaignNotEligibleForUploadError,
   CampaignNotFoundError,
   CampaignStoppedForLowBalanceError,
+  RetryConfigNotAllowedError,
 } from "../../campaigns/domain/errors/campaign.errors";
 import type { BatchRepository } from "../application/interfaces/batch-repository.interface";
 import type { CampaignRepository } from "../../campaigns/application/interfaces/campaign-repository.interface";
@@ -341,6 +342,155 @@ describe("EnqueueBatchUploadUseCase (Phase 1 Lifecycle Guards)", () => {
         scheduledAt: expect.any(String),
       }),
       expect.objectContaining({ jobId: "batch:batch-1" }),
+    );
+  });
+
+  it("persists resolved Sarvam retryConfig on LeadBatch and enqueues it in job when retryAutomation is enabled", async () => {
+    mockPlanRepo.getActivePlanForTenant.mockResolvedValue({
+      id: "plan-1",
+      status: "ACTIVE",
+      isTrial: false,
+      maxActiveCampaigns: 5,
+      maxLeadsPerBatch: 1000,
+      retryAutomation: true,
+    });
+    mockCampaignRepo.findByIdWithRelations.mockResolvedValue({
+      id: campaignId,
+      tenantId,
+      provider: "SARVAM",
+      status: "RUNNING",
+      sarvamStatus: "active",
+      sarvamAgentId: "agent-1",
+      defaultRetryConfig: { enabled: false, max_retries: 0 },
+    });
+
+    const batchRetryConfig = {
+      enabled: true,
+      max_retries: 3,
+      retry_interval_minutes: 15,
+      retry_on: {
+        busy: { enabled: true },
+        no_answer: { enabled: true },
+      },
+    };
+
+    await useCase.execute({
+      tenantId,
+      campaignId,
+      fileBuffer: Buffer.from("Contact Number\n+919876543210"),
+      fileName: "leads.csv",
+      termsAccepted: true,
+      termsVersion: "1.0",
+      retryConfig: batchRetryConfig,
+    });
+
+    expect(mockBatchRepo.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        provider: "SARVAM",
+        retryConfig: expect.objectContaining({
+          enabled: true,
+          max_retries: 3,
+          retry_interval_minutes: 15,
+        }),
+      }),
+    );
+
+    const queue = vi.mocked(getQueue)("batch-processing");
+    expect(queue.add).toHaveBeenCalledWith(
+      "process-batch",
+      expect.objectContaining({
+        retryConfig: expect.objectContaining({
+          enabled: true,
+          max_retries: 3,
+        }),
+      }),
+      expect.any(Object),
+    );
+  });
+
+  it("throws RetryConfigNotAllowedError when Sarvam batch enables retries on a plan without retryAutomation", async () => {
+    mockPlanRepo.getActivePlanForTenant.mockResolvedValue({
+      id: "plan-1",
+      status: "ACTIVE",
+      isTrial: false,
+      maxActiveCampaigns: 5,
+      maxLeadsPerBatch: 1000,
+      retryAutomation: false,
+    });
+    mockCampaignRepo.findByIdWithRelations.mockResolvedValue({
+      id: campaignId,
+      tenantId,
+      provider: "SARVAM",
+      status: "RUNNING",
+      sarvamStatus: "active",
+      sarvamAgentId: "agent-1",
+    });
+
+    await expect(
+      useCase.execute({
+        tenantId,
+        campaignId,
+        fileBuffer: Buffer.from("Contact Number\n+919876543210"),
+        fileName: "leads.csv",
+        termsAccepted: true,
+        termsVersion: "1.0",
+        retryConfig: {
+          enabled: true,
+          max_retries: 2,
+        },
+      }),
+    ).rejects.toThrow(RetryConfigNotAllowedError);
+    expect(mockStorage.uploadBuffer).not.toHaveBeenCalled();
+    expect(mockBatchRepo.create).not.toHaveBeenCalled();
+  });
+
+  it("inherits campaign defaultRetryConfig onto LeadBatch but enqueues retryConfig: null when omitted on Sarvam batch upload", async () => {
+    const campaignDefault = {
+      enabled: true,
+      max_retries: 2,
+      retry_interval_minutes: 10,
+      retry_on: { busy: { enabled: true } },
+    };
+    mockPlanRepo.getActivePlanForTenant.mockResolvedValue({
+      id: "plan-1",
+      status: "ACTIVE",
+      isTrial: false,
+      maxActiveCampaigns: 5,
+      maxLeadsPerBatch: 1000,
+      retryAutomation: true,
+    });
+    mockCampaignRepo.findByIdWithRelations.mockResolvedValue({
+      id: campaignId,
+      tenantId,
+      provider: "SARVAM",
+      status: "RUNNING",
+      sarvamStatus: "active",
+      sarvamAgentId: "agent-1",
+      defaultRetryConfig: campaignDefault,
+    });
+
+    await useCase.execute({
+      tenantId,
+      campaignId,
+      fileBuffer: Buffer.from("Contact Number\n+919876543210"),
+      fileName: "leads.csv",
+      termsAccepted: true,
+      termsVersion: "1.0",
+    });
+
+    expect(mockBatchRepo.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        retryConfig: campaignDefault,
+      }),
+    );
+
+    const queue = vi.mocked(getQueue)("batch-processing");
+    expect(queue.add).toHaveBeenCalledWith(
+      "process-batch",
+      expect.objectContaining({
+        retryConfig: null,
+      }),
+      expect.any(Object),
     );
   });
 });

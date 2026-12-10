@@ -49,6 +49,43 @@ export const retryConfigSchema = z.object({
   retry_intervals_minutes: z.array(z.number().int().positive()).optional(),
 });
 
+const sarvamBaseRetryConditionSchema = z.object({
+  enabled: z.boolean(),
+});
+
+const sarvamShortDurationRetryConditionSchema = z.object({
+  enabled: z.boolean(),
+  threshold_seconds: z.number().int().positive().optional(),
+});
+
+const sarvamErrorRetryConditionSchema = z.object({
+  enabled: z.boolean(),
+  max_retries: z.number().int().min(1).max(20).optional(),
+  retry_interval_minutes: z.number().int().min(5).optional(),
+});
+
+export const sarvamRetryConfigSchema = z.object({
+  enabled: z.boolean(),
+  max_retries: z.number().int().min(0).max(20),
+  retry_interval_minutes: z
+    .union([z.number().int().positive(), z.array(z.number().int().positive())])
+    .nullable()
+    .optional(),
+  retry_on: z
+    .object({
+      busy: sarvamBaseRetryConditionSchema.nullable().optional(),
+      failed: sarvamBaseRetryConditionSchema.nullable().optional(),
+      no_answer: sarvamBaseRetryConditionSchema.nullable().optional(),
+      short_duration: sarvamShortDurationRetryConditionSchema
+        .nullable()
+        .optional(),
+      provider_error: sarvamErrorRetryConditionSchema.nullable().optional(),
+      internal_error: sarvamErrorRetryConditionSchema.nullable().optional(),
+    })
+    .nullable()
+    .optional(),
+});
+
 // ── Manual Batch Entry ─────────────────────────────────────────────────────
 
 export const manualLeadSchema = z.object({
@@ -67,7 +104,7 @@ export const createManualBatchBodySchema = z.object({
   termsVersion: z.string().min(1).max(20),
   scheduledAt: z.string().optional(),
   runImmediately: z.boolean().optional(),
-  retryConfig: retryConfigSchema.optional(),
+  retryConfig: z.union([retryConfigSchema, sarvamRetryConfigSchema]).optional(),
   leads: z
     .array(manualLeadSchema)
     .min(1, "At least one lead is required")
