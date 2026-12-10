@@ -276,7 +276,12 @@ describe("Admin Campaign Update UseCase & Controller", () => {
 
     beforeEach(() => {
       mockSarvamClient = {
+        getCampaign: vi.fn().mockResolvedValue({
+          campaign_id: "sarvam-camp-999",
+          status: "scheduled",
+        }),
         updateCampaign: vi.fn().mockResolvedValue({ campaign_id: "sarvam-camp-999" }),
+        updateStatus: vi.fn().mockResolvedValue({ campaign_id: "sarvam-camp-999" }),
       };
       mockEncryptionService = {
         decrypt: vi.fn().mockReturnValue("decrypted-api-key"),
@@ -301,10 +306,10 @@ describe("Admin Campaign Update UseCase & Controller", () => {
       );
     });
 
-    it("should reject updating retryConfig on Sarvam campaign if status is RUNNING", async () => {
+    it("should reject updating retryConfig on Sarvam campaign if status is COMPLETED", async () => {
       mockCampaignRepo.findById = vi.fn().mockResolvedValue({
         ...sarvamCampaign,
-        status: "RUNNING",
+        status: "COMPLETED",
       });
 
       await expect(
@@ -314,6 +319,106 @@ describe("Admin Campaign Update UseCase & Controller", () => {
           defaultRetryConfig: { enabled: true, max_retries: 3 },
         }),
       ).rejects.toThrow(CampaignRetryConfigImmutableAfterStartError);
+    });
+
+    it("should pause, patch full app_config, and resume when updating retryConfig on a RUNNING Sarvam campaign", async () => {
+      mockCampaignRepo.findById = vi.fn().mockResolvedValue({
+        ...sarvamCampaign,
+        status: "RUNNING",
+      });
+      mockSarvamClient.getCampaign = vi.fn().mockResolvedValue({
+        campaign_id: "sarvam-camp-999",
+        status: "active",
+      });
+      mockCampaignRepo.update = vi.fn().mockImplementation((_t, _c, data) =>
+        Promise.resolve({
+          ...sarvamCampaign,
+          status: "RUNNING",
+          ...data,
+        }),
+      );
+
+      await sarvamUpdateUseCase.execute({
+        tenantId: "tenant-abc",
+        campaignId: "campaign-123",
+        defaultRetryConfig: {
+          enabled: true,
+          max_retries: 3,
+          retry_interval_minutes: [60, 240],
+        },
+      });
+
+      expect(mockSarvamClient.updateStatus).toHaveBeenNthCalledWith(
+        1,
+        "org-1",
+        "ws-1",
+        "sarvam-camp-999",
+        "decrypted-api-key",
+        "pause",
+      );
+      expect(mockSarvamClient.updateCampaign).toHaveBeenCalledWith(
+        "org-1",
+        "ws-1",
+        "sarvam-camp-999",
+        "decrypted-api-key",
+        expect.objectContaining({
+          app_config: expect.objectContaining({
+            retry_config: expect.objectContaining({
+              max_retries: 3,
+              retry_interval_minutes: [60, 240],
+            }),
+          }),
+        }),
+      );
+      expect(mockSarvamClient.updateStatus).toHaveBeenNthCalledWith(
+        2,
+        "org-1",
+        "ws-1",
+        "sarvam-camp-999",
+        "decrypted-api-key",
+        "resume",
+      );
+      expect(mockCampaignRepo.update).toHaveBeenCalled();
+    });
+
+    it("should attempt best-effort resume rollback if Sarvam PATCH fails on a RUNNING campaign", async () => {
+      mockCampaignRepo.findById = vi.fn().mockResolvedValue({
+        ...sarvamCampaign,
+        status: "RUNNING",
+      });
+      mockSarvamClient.getCampaign = vi.fn().mockResolvedValue({
+        campaign_id: "sarvam-camp-999",
+        status: "active",
+      });
+      mockSarvamClient.updateCampaign = vi
+        .fn()
+        .mockRejectedValue(new Error("Sarvam PATCH error"));
+
+      await expect(
+        sarvamUpdateUseCase.execute({
+          tenantId: "tenant-abc",
+          campaignId: "campaign-123",
+          defaultRetryConfig: { enabled: true, max_retries: 3 },
+        }),
+      ).rejects.toThrow("Sarvam PATCH error");
+
+      expect(mockSarvamClient.updateStatus).toHaveBeenNthCalledWith(
+        1,
+        "org-1",
+        "ws-1",
+        "sarvam-camp-999",
+        "decrypted-api-key",
+        "pause",
+      );
+      expect(mockSarvamClient.updateStatus).toHaveBeenNthCalledWith(
+        2,
+        "org-1",
+        "ws-1",
+        "sarvam-camp-999",
+        "decrypted-api-key",
+        "resume",
+      );
+      expect(mockCampaignRepo.update).not.toHaveBeenCalled();
     });
 
     it("should reject updating retryConfig on Sarvam campaign if plan forbids retries", async () => {

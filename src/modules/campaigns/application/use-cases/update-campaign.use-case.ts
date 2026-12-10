@@ -37,7 +37,12 @@ import {
 } from "../../../sarvam-agents/domain/rules/sarvam-retry-config.rules";
 import type { CampaignEntityData } from "../../domain/entities/campaign.entity";
 
-const SARVAM_CONFIG_MUTABLE_STATUSES = new Set(["DRAFT", "SCHEDULED", "PAUSED"]);
+const SARVAM_CONFIG_MUTABLE_STATUSES = new Set([
+  "DRAFT",
+  "SCHEDULED",
+  "PAUSED",
+  "RUNNING",
+]);
 const MAX_SARVAM_DURATION_DAYS = 90;
 const MAX_SARVAM_DURATION_MS = MAX_SARVAM_DURATION_DAYS * 24 * 60 * 60 * 1000;
 
@@ -315,7 +320,17 @@ export class UpdateCampaignUseCase {
           input.allowedSchedule as unknown as SarvamAllowedSchedule;
       }
 
-      if (sarvamProviderRetryConfig || Object.keys(sarvamPatch).length > 0) {
+      const requiresSarvamSyncOnRunning =
+        Boolean(sarvamProviderRetryConfig) ||
+        isEndTimestampChanged ||
+        isAllowedScheduleChanged;
+
+      const shouldSyncSarvam =
+        campaign.status !== "RUNNING"
+          ? Boolean(sarvamProviderRetryConfig) || Object.keys(sarvamPatch).length > 0
+          : requiresSarvamSyncOnRunning;
+
+      if (shouldSyncSarvam) {
         const sarvamAgent = await this.campaignRepo.findSarvamAgentWithApiKey(
           tenantId,
           targetSarvamAgentId,
@@ -370,14 +385,95 @@ export class UpdateCampaignUseCase {
           const decryptedApiKey = this.sarvamEncryptionService.decrypt(
             sarvamAgent.apiKey.apiKeyEncrypted,
           );
+          const orgId = sarvamAgent.apiKey.organizationId;
+          const workspaceId = sarvamAgent.apiKey.workspaceId;
 
-          await this.sarvamCampaignClient.updateCampaign(
-            sarvamAgent.apiKey.organizationId,
-            sarvamAgent.apiKey.workspaceId,
-            campaign.sarvamCampaignId,
-            decryptedApiKey,
-            sarvamPatch,
-          );
+          const liveCampaign =
+            typeof this.sarvamCampaignClient.getCampaign === "function"
+              ? await this.sarvamCampaignClient.getCampaign(
+                  orgId,
+                  workspaceId,
+                  campaign.sarvamCampaignId,
+                  decryptedApiKey,
+                )
+              : null;
+          const liveStatus = liveCampaign?.status?.toLowerCase();
+
+          if (liveStatus === "ended" || liveStatus === "cancelled") {
+            throw new CampaignRetryConfigImmutableAfterStartError(campaign.status);
+          }
+
+          const needsPauseResume =
+            liveStatus === "active" ||
+            (!liveStatus && campaign.status === "RUNNING");
+
+          if (needsPauseResume) {
+            await this.sarvamCampaignClient.updateStatus(
+              orgId,
+              workspaceId,
+              campaign.sarvamCampaignId,
+              decryptedApiKey,
+              "pause",
+            );
+
+            try {
+              await this.sarvamCampaignClient.updateCampaign(
+                orgId,
+                workspaceId,
+                campaign.sarvamCampaignId,
+                decryptedApiKey,
+                sarvamPatch,
+              );
+            } catch (patchErr) {
+              this.logger?.error(
+                "Sarvam updateCampaign failed after pause; attempting best-effort resume",
+                patchErr,
+                {
+                  action: "campaign.admin_update.sarvam_patch_failed",
+                  tenantId,
+                  campaignId,
+                  sarvamCampaignId: campaign.sarvamCampaignId,
+                },
+              );
+              await this.sarvamCampaignClient
+                .updateStatus(
+                  orgId,
+                  workspaceId,
+                  campaign.sarvamCampaignId,
+                  decryptedApiKey,
+                  "resume",
+                )
+                .catch((resumeErr) => {
+                  this.logger?.error(
+                    "Best-effort Sarvam campaign resume failed after patch error",
+                    resumeErr,
+                    {
+                      action: "campaign.admin_update.sarvam_rollback_resume_failed",
+                      tenantId,
+                      campaignId,
+                      sarvamCampaignId: campaign.sarvamCampaignId,
+                    },
+                  );
+                });
+              throw patchErr;
+            }
+
+            await this.sarvamCampaignClient.updateStatus(
+              orgId,
+              workspaceId,
+              campaign.sarvamCampaignId,
+              decryptedApiKey,
+              "resume",
+            );
+          } else {
+            await this.sarvamCampaignClient.updateCampaign(
+              orgId,
+              workspaceId,
+              campaign.sarvamCampaignId,
+              decryptedApiKey,
+              sarvamPatch,
+            );
+          }
         }
       }
     }
