@@ -233,6 +233,9 @@ export class AdminCampaignController {
         platformAgentId: body.platformAgentId,
         assistantId: body.assistantId,
         sarvamAgentId: body.sarvamAgentId,
+        startTimestamp: body.startTimestamp,
+        endTimestamp: body.endTimestamp,
+        allowedSchedule: body.allowedSchedule,
         variables: body.variables,
         defaultRetryConfig: finalRetryConfig,
       });
