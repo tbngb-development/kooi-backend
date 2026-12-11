@@ -2,6 +2,7 @@
 
 import prisma from "../../../../shared/config/database/prisma";
 import { type RetryConfig } from "../../../../shared/types/bolna.types";
+import type { SarvamCampaignRetryOverride } from "../../../sarvam-agents/domain/types/sarvam-agent.types";
 import type {
   BatchDetailDTO,
   BatchStatsResult,
@@ -865,7 +866,7 @@ export class PrismaBatchRepository implements BatchRepository {
       fileName: batch.fileName,
       originalFileUrl: batch.originalFileUrl,
       transformedCsvUrl: batch.transformedCsvUrl,
-      retryConfig: (batch.retryConfig as RetryConfig | null) ?? undefined,
+      retryConfig: (batch.retryConfig as (RetryConfig | SarvamCampaignRetryOverride) | null) ?? undefined,
       scheduledAt: batch.scheduledAt,
       bolnaScheduledAt: batch.bolnaScheduledAt,
       windowPausedAt: batch.windowPausedAt ?? null,

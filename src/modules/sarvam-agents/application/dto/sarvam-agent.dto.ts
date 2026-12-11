@@ -154,6 +154,7 @@ export interface TenantSarvamAgentDetailDTO {
     isOverridden: boolean;
   };
   variables: EffectiveSarvamVariable[];
+  goals: SarvamAgentGoal[];
   createdAt: string;
   updatedAt: string;
 }

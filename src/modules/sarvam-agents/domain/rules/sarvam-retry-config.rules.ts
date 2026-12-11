@@ -413,3 +413,67 @@ export function resolveSarvamCampaignRetry(
   };
 }
 
+function normalizeRetryInterval(
+  val: number | number[] | null | undefined,
+): number | number[] | null {
+  if (typeof val === "number") return val;
+  if (Array.isArray(val) && val.length > 0) return val;
+  return null;
+}
+
+function normalizeRetryOnForComparison(
+  retryOn: SarvamRetryOnConfig | null | undefined,
+): Record<string, unknown> {
+  if (!retryOn || typeof retryOn !== "object") return {};
+  const normalized: Record<string, unknown> = {};
+  for (const key of VALID_SARVAM_RETRY_CONDITIONS) {
+    const cond = retryOn[key];
+    if (!cond || typeof cond !== "object" || !cond.enabled) continue;
+    if (key === "short_duration") {
+      const sd = cond as SarvamShortDurationRetryCondition;
+      normalized[key] = {
+        enabled: true,
+        threshold_seconds: sd.threshold_seconds ?? 30,
+      };
+    } else if (key === "provider_error" || key === "internal_error") {
+      const errCond = cond as SarvamErrorRetryCondition;
+      normalized[key] = {
+        enabled: true,
+        max_retries: errCond.max_retries ?? 3,
+        retry_interval_minutes: errCond.retry_interval_minutes ?? 5,
+      };
+    } else {
+      normalized[key] = { enabled: true };
+    }
+  }
+  return normalized;
+}
+
+/**
+ * Compares two Sarvam retry configurations semantically (ignoring key order,
+ * null vs undefined, and disabled condition details).
+ */
+export function areSarvamRetryConfigsEqual(
+  a: SarvamCampaignRetryOverride | SarvamRetryConfig | null | undefined,
+  b: SarvamCampaignRetryOverride | SarvamRetryConfig | null | undefined,
+): boolean {
+  if (!a && !b) return true;
+  if (!a || !b) return false;
+
+  const aEnabled = "enabled" in a ? Boolean(a.enabled) : (a.max_retries ?? 0) > 0;
+  const bEnabled = "enabled" in b ? Boolean(b.enabled) : (b.max_retries ?? 0) > 0;
+  if (aEnabled !== bEnabled) return false;
+  if (!aEnabled && !bEnabled) return true;
+
+  if ((a.max_retries ?? 0) !== (b.max_retries ?? 0)) return false;
+
+  const aInterval = normalizeRetryInterval(a.retry_interval_minutes);
+  const bInterval = normalizeRetryInterval(b.retry_interval_minutes);
+  if (JSON.stringify(aInterval) !== JSON.stringify(bInterval)) return false;
+
+  const aRetryOn = normalizeRetryOnForComparison(a.retry_on);
+  const bRetryOn = normalizeRetryOnForComparison(b.retry_on);
+  return JSON.stringify(aRetryOn) === JSON.stringify(bRetryOn);
+}
+
+

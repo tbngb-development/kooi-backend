@@ -30,6 +30,7 @@ import { UpdateBatchNameUseCase } from "./application/use-cases/update-batch-nam
 import { SyncSarvamCohortLifecycleUseCase } from "./application/use-cases/sync-sarvam-cohort-lifecycle.use-case";
 import type { SyncSarvamCampaignLifecycleUseCase } from "../campaigns/application/use-cases/sync-sarvam-campaign-lifecycle.use-case";
 import type { ISarvamCohortClient } from "./application/interfaces/sarvam-cohort-client.interface";
+import type { ISarvamCampaignClient } from "../campaigns/infrastructure/clients/sarvam-campaign.client";
 import type { ISarvamApiKeyEncryptionService } from "../sarvam-api-keys/application/interfaces/sarvam-api-key-encryption.interface";
 import { PrismaTenantNameRepository } from "./infrastructure/repositories/prisma-tenant-name.repository";
 import type { IDiscordEventsPublisher } from "../../shared/config/external/notifications/discordevents-publisher";
@@ -40,6 +41,7 @@ export interface BatchModuleDeps {
   checkBalanceForBatch?: CheckBalanceForBatchUseCase;
   logger?: Logger;
   sarvamCohortClient?: ISarvamCohortClient;
+  sarvamCampaignClient?: ISarvamCampaignClient;
   sarvamEncryptionService?: ISarvamApiKeyEncryptionService;
   syncCampaignLifecycle?: SyncSarvamCampaignLifecycleUseCase;
   callingWindowService?: CallingWindowService;
@@ -127,6 +129,7 @@ export function buildBatchModule(deps: BatchModuleDeps): BatchModule {
     tenantNameRepo,
     deps.eventPublisher,
     deps.callingWindowService,
+    deps.sarvamCampaignClient,
   );
 
   const syncCohortLifecycle =

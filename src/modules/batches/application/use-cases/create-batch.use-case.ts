@@ -203,7 +203,7 @@ export class CreateBatchUseCase {
 
     // 9. Resolve retry config + enforce plan retryAutomation capability
     let resolvedRetryConfig: RetryConfig | undefined =
-      input.retryConfig ??
+      (input.retryConfig as RetryConfig | undefined) ??
       (campaign.defaultRetryConfig as RetryConfig | null) ??
       undefined;
 

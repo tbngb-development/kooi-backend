@@ -272,6 +272,7 @@ export interface CampaignGoalMetricsResult {
   campaignId: string;
   batchId?: string | null;
   totalCalls: number;
+  completedCalls: number;
   anyGoalPassedCalls: number;
   overallGoalRate: number;
   goals: CampaignGoalMetricItem[];

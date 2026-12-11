@@ -3,7 +3,7 @@ import type { CampaignRepository } from "../../../campaigns/application/interfac
 import type { PlanRepository } from "../../../plans/application/interfaces/plan-repository.interface";
 import type { FileStorageProvider } from "../../../../shared/config/external/storage/file-storage.interface";
 import type { Logger } from "../../../../shared/logging/logger.interface";
-import type { CreateBatchInput } from "../dto/batch.dto";
+import type { CreateBatchInput, BatchRetryConfig } from "../dto/batch.dto";
 import type { TenantNameRepository } from "../interfaces/tenant-name-repository.interface";
 import type {
   IDiscordEventsPublisher,
@@ -13,7 +13,13 @@ import { noopDiscordEventsPublisher } from "../../../../shared/config/external/n
 import {
   CampaignNotFoundError,
   MaxActiveCampaignsReachedError,
+  RetryConfigNotAllowedError,
 } from "../../../campaigns/domain/errors/campaign.errors";
+import { resolveSarvamCampaignRetry } from "../../../sarvam-agents/domain/rules/sarvam-retry-config.rules";
+import type {
+  SarvamCampaignRetryOverride,
+  SarvamRetryConfig,
+} from "../../../sarvam-agents/domain/types/sarvam-agent.types";
 import {
   assertCampaignAcceptsNewBatch,
   reopenCampaignForNewBatchIfNeeded,
@@ -93,6 +99,44 @@ export class EnqueueBatchUploadUseCase {
     // 3. Validate file
     if (!input.fileBuffer || input.fileBuffer.length === 0) {
       throw new EmptyFileError();
+    }
+
+    // 3.5 Validate & resolve batch retryConfig (Sarvam & Bolna)
+    const retryAllowed = activePlan.retryAutomation ?? false;
+    let persistedBatchRetryConfig: BatchRetryConfig | undefined = input.retryConfig;
+    let jobRetryConfig: BatchRetryConfig | null = input.retryConfig ?? null;
+
+    if (campaign.provider === "SARVAM") {
+      if (input.retryConfig !== undefined) {
+        const requestedSarvamRetry =
+          input.retryConfig as unknown as SarvamCampaignRetryOverride;
+        if (!retryAllowed && requestedSarvamRetry.enabled) {
+          throw new RetryConfigNotAllowedError();
+        }
+        const resolved = resolveSarvamCampaignRetry(
+          (campaign.defaultRetryConfig as unknown as SarvamRetryConfig) ?? {
+            max_retries: 0,
+          },
+          requestedSarvamRetry,
+          retryAllowed,
+        );
+        persistedBatchRetryConfig = resolved.persistedConfig;
+        jobRetryConfig = resolved.persistedConfig;
+      } else {
+        persistedBatchRetryConfig =
+          (campaign.defaultRetryConfig as unknown as
+            | SarvamCampaignRetryOverride
+            | undefined) ?? undefined;
+        jobRetryConfig = null;
+      }
+    } else if (input.retryConfig) {
+      if (!retryAllowed && (input.retryConfig as { enabled?: boolean }).enabled) {
+        throw new RetryConfigNotAllowedError();
+      }
+      if (!retryAllowed) {
+        persistedBatchRetryConfig = undefined;
+        jobRetryConfig = null;
+      }
     }
 
     // 4. Fast-fail plan cap checks
@@ -177,7 +221,7 @@ export class EnqueueBatchUploadUseCase {
       provider: campaign.provider ?? "BOLNA",
       fileName: input.fileName,
       totalLeads: 0,
-      retryConfig: input.retryConfig,
+      retryConfig: persistedBatchRetryConfig,
       termsAccepted: input.termsAccepted,
       termsAcceptedAt: new Date(),
       termsVersion: input.termsVersion,
@@ -238,7 +282,7 @@ export class EnqueueBatchUploadUseCase {
         fileName: finalFileName,
         scheduledAt: resolvedScheduledAt,
         runImmediately: input.runImmediately ?? false,
-        retryConfig: input.retryConfig ?? null,
+        retryConfig: jobRetryConfig,
         termsVersion: input.termsVersion,
       },
       {

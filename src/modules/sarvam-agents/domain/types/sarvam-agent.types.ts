@@ -35,6 +35,7 @@ export interface SarvamAgentGoal {
   outputVariableName: string;
   expectedValue: string;
   displayName: string;
+  sortOrder?: number;
   createdAt?: Date | string;
   updatedAt?: Date | string;
 }

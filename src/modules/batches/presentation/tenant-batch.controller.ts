@@ -2,7 +2,7 @@
 
 import type { Request, Response, NextFunction } from "express";
 import type { AuthRequest, TenantAuthContext } from "../../../shared/types";
-import type { RetryConfig } from "../../../shared/types/bolna.types";
+import type { BatchRetryConfig } from "../application/dto/batch.dto";
 import { sendSuccess } from "../../../shared/utils/response";
 import { HttpStatus } from "../../../shared/constants/http-status";
 import { param } from "../../../shared/utils/paramHelper";
@@ -90,13 +90,13 @@ export class TenantBatchController {
         return;
       }
 
-      let retryConfig: RetryConfig | undefined;
+      let retryConfig: BatchRetryConfig | undefined;
       if (req.body.retryConfig) {
         try {
           retryConfig =
             typeof req.body.retryConfig === "string"
-              ? (JSON.parse(req.body.retryConfig) as RetryConfig)
-              : (req.body.retryConfig as RetryConfig);
+              ? (JSON.parse(req.body.retryConfig) as BatchRetryConfig)
+              : (req.body.retryConfig as BatchRetryConfig);
         } catch {
           res
             .status(HttpStatus.BAD_REQUEST)
