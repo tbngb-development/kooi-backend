@@ -51,7 +51,7 @@ export const DEPLOY_ENVIRONMENTS = Object.freeze({
   staging: Object.freeze({
     releaseDir: "/srv/apps/kooi-staging/current",
     pm2Name: "kooi-api-staging",
-    healthUrl: "https://staging-api.kooi.in/api/health",
+    healthUrl: "https://api.staging.kooi.in/api/health",
   }),
 });
 
