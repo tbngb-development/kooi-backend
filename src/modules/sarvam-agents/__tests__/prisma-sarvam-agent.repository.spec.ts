@@ -53,6 +53,11 @@ describe("PrismaSarvamAgentRepository - Tenant Isolation", () => {
           isActive: true,
         },
       },
+      include: {
+        goals: {
+          orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }],
+        },
+      },
     });
   });
 });

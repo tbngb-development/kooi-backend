@@ -321,11 +321,13 @@ export class UpdateSarvamAgentUseCase {
                   outputVariableName: g.outputVariableName,
                   expectedValue: g.expectedValue,
                   displayName: g.displayName,
+                  sortOrder: g.sortOrder ?? 0,
                 }))
               : (existing.goals || []).map((g) => ({
                   outputVariableName: g.outputVariableName,
                   expectedValue: g.expectedValue,
                   displayName: g.displayName,
+                  sortOrder: g.sortOrder ?? 0,
                 })),
           createdBy: dto.updatedBy ?? existing.createdBy,
         });

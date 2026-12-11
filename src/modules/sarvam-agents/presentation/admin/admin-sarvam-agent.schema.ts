@@ -164,6 +164,12 @@ export const sarvamAgentGoalSchema = z.object({
   outputVariableName: z.string().trim().min(1, "Variable name is required"),
   expectedValue: z.string().min(1, "Expected value is required"),
   displayName: z.string().trim().min(1, "Display name is required"),
+  sortOrder: z
+    .number()
+    .int("Sort order must be an integer")
+    .min(0, "Sort order must be a non-negative integer")
+    .optional()
+    .default(0),
 });
 
 export const sarvamAudioRecordingSchema = z.object({

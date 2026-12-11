@@ -8,6 +8,7 @@ import {
   isBatchTerminal,
 } from "./batch-status.rules";
 import { type RetryConfig } from "../../../../shared/types/bolna.types";
+import type { SarvamCampaignRetryOverride } from "../../../sarvam-agents/domain/types/sarvam-agent.types";
 
 export interface LeadBatchEntityData {
   id: string;
@@ -23,7 +24,7 @@ export interface LeadBatchEntityData {
   fileName: string | null;
   originalFileUrl: string | null;
   transformedCsvUrl: string | null;
-  retryConfig?: RetryConfig;
+  retryConfig?: RetryConfig | SarvamCampaignRetryOverride;
   scheduledAt: Date | null;
   bolnaScheduledAt: Date | null;
   windowPausedAt?: Date | null;

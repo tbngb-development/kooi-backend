@@ -1214,4 +1214,349 @@ describe("BatchProcessingWorker (Sarvam Flow)", () => {
     const lines = uploadedCsv.trim().split("\n");
     expect(lines[1]).toBe("+919876543210,Rahul,ACC-201");
   });
+
+  describe("Sarvam Batch-Wise Retry Configuration Sync", () => {
+    const createMockCampaignClient = () => ({
+      createCampaign: vi.fn(),
+      getCampaign: vi.fn().mockResolvedValue({
+        campaign_id: sarvamCampaignId,
+        status: "active",
+      }),
+      updateCampaign: vi.fn().mockResolvedValue({
+        campaign_id: sarvamCampaignId,
+        status: "paused",
+      }),
+      updateStatus: vi.fn().mockImplementation(async (_o, _w, _c, _k, action) => ({
+        campaign_id: sarvamCampaignId,
+        status: action === "pause" ? "paused" : "active",
+      })),
+    });
+
+    const createMockLockProvider = () => ({
+      acquire: vi.fn().mockResolvedValue(true),
+      release: vi.fn().mockResolvedValue(undefined),
+    });
+
+    const makeSarvamJob = (retryConfig: any) =>
+      ({
+        data: {
+          batchId,
+          tenantId,
+          campaignId,
+          rawFileUrl: "https://storage.example.com/raw.csv",
+          fileName: "leads.csv",
+          scheduledAt: null,
+          runImmediately: false,
+          retryConfig,
+          termsVersion: "1.0",
+        },
+        opts: { attempts: 1 },
+        attemptsMade: 0,
+      }) as any;
+
+    beforeEach(() => {
+      vi.mocked(axios.get).mockResolvedValue({
+        data: Buffer.from(
+          "phone,customer_name,account_number\n+919876543210,Aarav,ACC-101\n+919876543211,Diya,ACC-102",
+          "utf-8",
+        ),
+      });
+      (mockCampaignRepo as any).update = vi.fn().mockResolvedValue({});
+      (mockCampaignRepo as any).updateSarvamStatus = vi.fn().mockResolvedValue({});
+    });
+
+    it("pauses active Sarvam campaign, updates retry_config with full app_config, resumes, and uploads cohort", async () => {
+      const mockCampaignClient = createMockCampaignClient();
+      const mockLock = createMockLockProvider();
+      const syncWorker = new BatchProcessingWorker(
+        mockBatchRepo,
+        mockCampaignRepo,
+        mockPlanRepo,
+        mockBolnaProvider,
+        mockPhoneNumberRepo,
+        mockSarvamCohortClient,
+        mockSarvamEncryptionService,
+        mockStorage,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        mockCampaignClient as any,
+        mockLock,
+      );
+
+      vi.mocked(mockCampaignRepo.findByIdWithRelations).mockResolvedValue({
+        id: campaignId,
+        tenantId,
+        name: "Sarvam Q1 Campaign",
+        provider: "SARVAM",
+        status: "RUNNING",
+        sarvamAgentId,
+        sarvamCampaignId,
+        defaultRetryConfig: { enabled: false, max_retries: 0 },
+        variables: {},
+      } as any);
+
+      vi.mocked(mockCampaignRepo.findSarvamAgentWithApiKey).mockResolvedValue({
+        id: sarvamAgentId,
+        name: "Support Agent",
+        appId: "sarvam-app-1",
+        appVersion: 2,
+        attemptsPerSecond: 3,
+        connectionConfigs: [
+          { connection_id: "conn-1", agent_phone_number: "+918012345678" },
+        ],
+        agentVariables: [
+          { key: "customer_name", defaultValue: "", isTenantVisible: true, isTenantEditable: true },
+          { key: "account_number", defaultValue: "", isTenantVisible: true, isTenantEditable: true },
+        ],
+        apiKey: {
+          id: "key-1",
+          tenantId,
+          apiKeyEncrypted: "encrypted-key",
+          workspaceId: "ws-1",
+          organizationId: "org-1",
+          isActive: true,
+        },
+        overrides: [],
+      } as any);
+
+      const newRetryConfig = {
+        enabled: true,
+        max_retries: 3,
+        retry_interval_minutes: 15,
+        retry_on: { busy: { enabled: true }, no_answer: { enabled: true } },
+      };
+
+      await syncWorker.process(makeSarvamJob(newRetryConfig));
+
+      expect(mockLock.acquire).toHaveBeenCalledWith(
+        `sarvam:campaign:retry-lock:${campaignId}`,
+        batchId,
+        60_000,
+      );
+      expect(mockCampaignClient.getCampaign).toHaveBeenCalledWith(
+        "org-1",
+        "ws-1",
+        sarvamCampaignId,
+        expect.any(String),
+      );
+      expect(mockCampaignClient.updateStatus).toHaveBeenNthCalledWith(
+        1,
+        "org-1",
+        "ws-1",
+        sarvamCampaignId,
+        expect.any(String),
+        "pause",
+      );
+      expect(mockCampaignClient.updateCampaign).toHaveBeenCalledWith(
+        "org-1",
+        "ws-1",
+        sarvamCampaignId,
+        expect.any(String),
+        expect.objectContaining({
+          app_config: expect.objectContaining({
+            app_id: "sarvam-app-1",
+            app_version: 2,
+            attempts_per_second: 3,
+            retry_config: expect.objectContaining({
+              max_retries: 3,
+              retry_interval_minutes: 15,
+            }),
+          }),
+        }),
+      );
+      expect(mockCampaignClient.updateStatus).toHaveBeenNthCalledWith(
+        2,
+        "org-1",
+        "ws-1",
+        sarvamCampaignId,
+        expect.any(String),
+        "resume",
+      );
+      expect(mockSarvamCohortClient.uploadCohort).toHaveBeenCalledTimes(1);
+      expect(mockCampaignRepo.update).toHaveBeenCalledWith(
+        tenantId,
+        campaignId,
+        { defaultRetryConfig: newRetryConfig },
+      );
+      expect(mockLock.release).toHaveBeenCalledWith(
+        `sarvam:campaign:retry-lock:${campaignId}`,
+        batchId,
+      );
+    });
+
+    it("updates scheduled Sarvam campaign directly without pause/resume", async () => {
+      const mockCampaignClient = createMockCampaignClient();
+      mockCampaignClient.getCampaign.mockResolvedValue({
+        campaign_id: sarvamCampaignId,
+        status: "scheduled",
+      });
+      mockCampaignClient.updateCampaign.mockResolvedValue({
+        campaign_id: sarvamCampaignId,
+        status: "scheduled",
+      });
+      const mockLock = createMockLockProvider();
+      const syncWorker = new BatchProcessingWorker(
+        mockBatchRepo,
+        mockCampaignRepo,
+        mockPlanRepo,
+        mockBolnaProvider,
+        mockPhoneNumberRepo,
+        mockSarvamCohortClient,
+        mockSarvamEncryptionService,
+        mockStorage,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        mockCampaignClient as any,
+        mockLock,
+      );
+
+      await syncWorker.process(
+        makeSarvamJob({ enabled: true, max_retries: 2, retry_interval_minutes: 10 }),
+      );
+
+      expect(mockCampaignClient.updateStatus).not.toHaveBeenCalled();
+      expect(mockCampaignClient.updateCampaign).toHaveBeenCalledTimes(1);
+      expect(mockSarvamCohortClient.uploadCohort).toHaveBeenCalledTimes(1);
+    });
+
+    it("updates already-paused Sarvam campaign and leaves it paused", async () => {
+      const mockCampaignClient = createMockCampaignClient();
+      mockCampaignClient.getCampaign.mockResolvedValue({
+        campaign_id: sarvamCampaignId,
+        status: "paused",
+      });
+      mockCampaignClient.updateCampaign.mockResolvedValue({
+        campaign_id: sarvamCampaignId,
+        status: "paused",
+      });
+      const mockLock = createMockLockProvider();
+      const syncWorker = new BatchProcessingWorker(
+        mockBatchRepo,
+        mockCampaignRepo,
+        mockPlanRepo,
+        mockBolnaProvider,
+        mockPhoneNumberRepo,
+        mockSarvamCohortClient,
+        mockSarvamEncryptionService,
+        mockStorage,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        mockCampaignClient as any,
+        mockLock,
+      );
+
+      await syncWorker.process(
+        makeSarvamJob({ enabled: true, max_retries: 1, retry_interval_minutes: 5 }),
+      );
+
+      expect(mockCampaignClient.updateStatus).not.toHaveBeenCalled();
+      expect(mockCampaignClient.updateCampaign).toHaveBeenCalledTimes(1);
+      expect(mockSarvamCohortClient.uploadCohort).toHaveBeenCalledTimes(1);
+    });
+
+    it("skips Sarvam campaign pause/update/resume when batch retryConfig matches campaign defaultRetryConfig", async () => {
+      const mockCampaignClient = createMockCampaignClient();
+      const mockLock = createMockLockProvider();
+      const syncWorker = new BatchProcessingWorker(
+        mockBatchRepo,
+        mockCampaignRepo,
+        mockPlanRepo,
+        mockBolnaProvider,
+        mockPhoneNumberRepo,
+        mockSarvamCohortClient,
+        mockSarvamEncryptionService,
+        mockStorage,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        mockCampaignClient as any,
+        mockLock,
+      );
+
+      const sameConfig = {
+        enabled: true,
+        max_retries: 2,
+        retry_interval_minutes: 10,
+        retry_on: { busy: { enabled: true } },
+      };
+
+      vi.mocked(mockCampaignRepo.findByIdWithRelations).mockResolvedValue({
+        id: campaignId,
+        tenantId,
+        name: "Sarvam Q1 Campaign",
+        provider: "SARVAM",
+        status: "RUNNING",
+        sarvamAgentId,
+        sarvamCampaignId,
+        defaultRetryConfig: sameConfig,
+        variables: {},
+      } as any);
+
+      await syncWorker.process(makeSarvamJob({ ...sameConfig }));
+
+      expect(mockLock.acquire).not.toHaveBeenCalled();
+      expect(mockCampaignClient.getCampaign).not.toHaveBeenCalled();
+      expect(mockCampaignClient.updateCampaign).not.toHaveBeenCalled();
+      expect(mockSarvamCohortClient.uploadCohort).toHaveBeenCalledTimes(1);
+    });
+
+    it("attempts best-effort resume if updateCampaign fails after pausing active campaign", async () => {
+      const mockCampaignClient = createMockCampaignClient();
+      mockCampaignClient.updateCampaign.mockRejectedValueOnce(
+        new AppError(422, "Invalid retry config", "SARVAM_VALIDATION_ERROR"),
+      );
+      const mockLock = createMockLockProvider();
+      const syncWorker = new BatchProcessingWorker(
+        mockBatchRepo,
+        mockCampaignRepo,
+        mockPlanRepo,
+        mockBolnaProvider,
+        mockPhoneNumberRepo,
+        mockSarvamCohortClient,
+        mockSarvamEncryptionService,
+        mockStorage,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        mockCampaignClient as any,
+        mockLock,
+      );
+
+      await syncWorker.process(
+        makeSarvamJob({ enabled: true, max_retries: 4, retry_interval_minutes: 20 }),
+      );
+
+      expect(mockBatchRepo.updateProcessingError).toHaveBeenCalledWith(
+        batchId,
+        expect.any(String),
+      );
+
+      expect(mockCampaignClient.updateStatus).toHaveBeenNthCalledWith(
+        1,
+        "org-1",
+        "ws-1",
+        sarvamCampaignId,
+        expect.any(String),
+        "pause",
+      );
+      expect(mockCampaignClient.updateStatus).toHaveBeenNthCalledWith(
+        2,
+        "org-1",
+        "ws-1",
+        sarvamCampaignId,
+        expect.any(String),
+        "resume",
+      );
+      expect(mockSarvamCohortClient.uploadCohort).not.toHaveBeenCalled();
+      expect(mockLock.release).toHaveBeenCalled();
+    });
+  });
 });
