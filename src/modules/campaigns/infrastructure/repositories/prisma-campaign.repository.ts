@@ -1329,15 +1329,24 @@ export class PrismaCampaignRepository implements CampaignRepository {
       ...(batchId ? { batchId } : {}),
     };
 
-    const totalCalls = await prisma.call.count({
-      where: callWhere,
-    });
+    const [totalCalls, completedCalls] = await Promise.all([
+      prisma.call.count({
+        where: callWhere,
+      }),
+      prisma.call.count({
+        where: {
+          ...callWhere,
+          status: "COMPLETED",
+        },
+      }),
+    ]);
 
     if (campaignGoals.length === 0) {
       return {
         campaignId,
         batchId: batchId ?? null,
         totalCalls,
+        completedCalls,
         anyGoalPassedCalls: 0,
         overallGoalRate: 0,
         goals: [],
@@ -1394,6 +1403,7 @@ export class PrismaCampaignRepository implements CampaignRepository {
       campaignId,
       batchId: batchId ?? null,
       totalCalls,
+      completedCalls,
       anyGoalPassedCalls,
       overallGoalRate,
       goals,

@@ -15,6 +15,7 @@ describe("Phase 5: Campaign Goal Analytics API Suite", () => {
     campaignId,
     batchId,
     totalCalls: 100,
+    completedCalls: 80,
     anyGoalPassedCalls: 45,
     overallGoalRate: 45.0,
     goals: [
@@ -69,6 +70,7 @@ describe("Phase 5: Campaign Goal Analytics API Suite", () => {
       campaignId,
       batchId: null,
       totalCalls: 50,
+      completedCalls: 40,
       anyGoalPassedCalls: 0,
       overallGoalRate: 0,
       goals: [],
