@@ -14,6 +14,7 @@ import type {
 } from "../../application/interfaces/campaign-repository.interface";
 import type { CampaignEntityData } from "../../domain/entities/campaign.entity";
 import { CampaignNotFoundError } from "../../domain/errors/campaign.errors";
+import { BatchNotFoundError } from "../../../batches/domain/errors/batch.errors";
 import type { Prisma, CampaignStatus, VoiceProvider } from "@prisma/client";
 import type {
   CampaignDetailOverview,
@@ -1302,6 +1303,17 @@ export class PrismaCampaignRepository implements CampaignRepository {
       throw new CampaignNotFoundError();
     }
 
+    if (batchId) {
+      const batch = await prisma.leadBatch.findFirst({
+        where: { id: batchId, campaignId, tenantId, isDeleted: false },
+        select: { id: true },
+      });
+
+      if (!batch) {
+        throw new BatchNotFoundError();
+      }
+    }
+
     const campaignGoals = await prisma.campaignGoal.findMany({
       where: { campaignId },
       select: {
@@ -1353,6 +1365,11 @@ export class PrismaCampaignRepository implements CampaignRepository {
       };
     }
 
+    const toCompletedRate = (count: number): number =>
+      completedCalls > 0
+        ? parseFloat(((count / completedCalls) * 100).toFixed(1))
+        : 0;
+
     const anyGoalPassedCalls = await prisma.call.count({
       where: {
         ...callWhere,
@@ -1360,10 +1377,7 @@ export class PrismaCampaignRepository implements CampaignRepository {
       },
     });
 
-    const overallGoalRate =
-      totalCalls > 0
-        ? parseFloat(((anyGoalPassedCalls / totalCalls) * 100).toFixed(1))
-        : 0;
+    const overallGoalRate = toCompletedRate(anyGoalPassedCalls);
 
     const goalGroupCounts = await prisma.callGoalResult.groupBy({
       by: ["campaignGoalId"],
@@ -1383,10 +1397,6 @@ export class PrismaCampaignRepository implements CampaignRepository {
 
     const goals: CampaignGoalMetricItem[] = campaignGoals.map((goal) => {
       const reachedCalls = countMap.get(goal.id) ?? 0;
-      const achievementRate =
-        totalCalls > 0
-          ? parseFloat(((reachedCalls / totalCalls) * 100).toFixed(1))
-          : 0;
 
       return {
         goalId: goal.id,
@@ -1395,7 +1405,7 @@ export class PrismaCampaignRepository implements CampaignRepository {
         expectedValue: goal.expectedValue,
         reachedCalls,
         totalCalls,
-        achievementRate,
+        achievementRate: toCompletedRate(reachedCalls),
       };
     });
 

@@ -2,6 +2,30 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { GetCampaignGoalMetricsUseCase } from "../application/use-cases/get-campaign-goal-metrics.use-case";
 import type { CampaignRepository } from "../application/interfaces/campaign-repository.interface";
 import type { CampaignGoalMetricsResult } from "../application/dto/campaign.dto";
+import { PrismaCampaignRepository } from "../infrastructure/repositories/prisma-campaign.repository";
+import { BatchNotFoundError } from "../../batches/domain/errors/batch.errors";
+import { CampaignNotFoundError } from "../domain/errors/campaign.errors";
+import prisma from "../../../shared/config/database/prisma";
+
+vi.mock("../../../shared/config/database/prisma", () => ({
+  default: {
+    campaign: {
+      findFirst: vi.fn(),
+    },
+    leadBatch: {
+      findFirst: vi.fn(),
+    },
+    campaignGoal: {
+      findMany: vi.fn(),
+    },
+    call: {
+      count: vi.fn(),
+    },
+    callGoalResult: {
+      groupBy: vi.fn(),
+    },
+  },
+}));
 
 describe("Phase 5: Campaign Goal Analytics API Suite", () => {
   let useCase: GetCampaignGoalMetricsUseCase;
@@ -17,16 +41,16 @@ describe("Phase 5: Campaign Goal Analytics API Suite", () => {
     totalCalls: 100,
     completedCalls: 80,
     anyGoalPassedCalls: 45,
-    overallGoalRate: 45.0,
+    overallGoalRate: 56.3,
     goals: [
       {
         goalId: "goal-uuid-1",
-        displayName: "Interested Customer",
-        outputVariableName: "customer_interest",
-        expectedValue: "interested",
-        reachedCalls: 35,
+        displayName: "is_qualified",
+        outputVariableName: "is_qualified",
+        expectedValue: "yes",
+        reachedCalls: 36,
         totalCalls: 100,
-        achievementRate: 35.0,
+        achievementRate: 45.0,
       },
       {
         goalId: "goal-uuid-2",
@@ -35,12 +59,13 @@ describe("Phase 5: Campaign Goal Analytics API Suite", () => {
         expectedValue: "yes",
         reachedCalls: 20,
         totalCalls: 100,
-        achievementRate: 20.0,
+        achievementRate: 25.0,
       },
     ],
   };
 
   beforeEach(() => {
+    vi.clearAllMocks();
     mockCampaignRepo = {
       getCampaignGoalMetrics: vi.fn().mockResolvedValue(expectedResult),
     } as unknown as CampaignRepository;
@@ -62,7 +87,8 @@ describe("Phase 5: Campaign Goal Analytics API Suite", () => {
     );
     expect(result).toEqual(expectedResult);
     expect(result.goals).toHaveLength(2);
-    expect(result.overallGoalRate).toBe(45.0);
+    expect(result.completedCalls).toBe(80);
+    expect(result.overallGoalRate).toBe(56.3);
   });
 
   it("handles empty goals gracefully without error", async () => {
@@ -76,7 +102,7 @@ describe("Phase 5: Campaign Goal Analytics API Suite", () => {
       goals: [],
     };
 
-    (mockCampaignRepo.getCampaignGoalMetrics as any).mockResolvedValue(emptyResult);
+    vi.mocked(mockCampaignRepo.getCampaignGoalMetrics).mockResolvedValue(emptyResult);
 
     const result = await useCase.execute({
       tenantId,
@@ -84,6 +110,123 @@ describe("Phase 5: Campaign Goal Analytics API Suite", () => {
     });
 
     expect(result.goals).toHaveLength(0);
+    expect(result.completedCalls).toBe(40);
     expect(result.overallGoalRate).toBe(0);
+  });
+});
+
+describe("PrismaCampaignRepository.getCampaignGoalMetrics", () => {
+  const repo = new PrismaCampaignRepository();
+  const tenantId = "tenant-uuid-1";
+  const campaignId = "campaign-uuid-1";
+  const batchId = "batch-uuid-1";
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it("computes completedCalls and achievementRate for is_qualified using completed calls as denominator", async () => {
+    vi.mocked(prisma.campaign.findFirst).mockResolvedValueOnce({ id: campaignId } as never);
+    vi.mocked(prisma.leadBatch.findFirst).mockResolvedValueOnce({ id: batchId } as never);
+    vi.mocked(prisma.campaignGoal.findMany).mockResolvedValueOnce([
+      {
+        id: "goal-qualified",
+        displayName: "is_qualified",
+        outputVariableName: "is_qualified",
+        expectedValue: "true",
+        agentGoal: { sortOrder: 0 },
+      } as never,
+    ]);
+    vi.mocked(prisma.call.count)
+      .mockResolvedValueOnce(120) // totalCalls (includes NO_ANSWER/BUSY/FAILED)
+      .mockResolvedValueOnce(60) // completedCalls (status: COMPLETED)
+      .mockResolvedValueOnce(15); // anyGoalPassedCalls
+    vi.mocked(prisma.callGoalResult.groupBy).mockResolvedValueOnce([
+      { campaignGoalId: "goal-qualified", _count: { callId: 15 } } as never,
+    ]);
+
+    const result = await repo.getCampaignGoalMetrics(
+      tenantId,
+      campaignId,
+      batchId,
+    );
+
+    expect(prisma.leadBatch.findFirst).toHaveBeenCalledWith({
+      where: { id: batchId, campaignId, tenantId, isDeleted: false },
+      select: { id: true },
+    });
+    expect(prisma.call.count).toHaveBeenNthCalledWith(1, {
+      where: { campaignId, tenantId, isDeleted: false, batchId },
+    });
+    expect(prisma.call.count).toHaveBeenNthCalledWith(2, {
+      where: {
+        campaignId,
+        tenantId,
+        isDeleted: false,
+        batchId,
+        status: "COMPLETED",
+      },
+    });
+    expect(result).toEqual({
+      campaignId,
+      batchId,
+      totalCalls: 120,
+      completedCalls: 60,
+      anyGoalPassedCalls: 15,
+      overallGoalRate: 25.0,
+      goals: [
+        {
+          goalId: "goal-qualified",
+          displayName: "is_qualified",
+          outputVariableName: "is_qualified",
+          expectedValue: "true",
+          reachedCalls: 15,
+          totalCalls: 120,
+          achievementRate: 25.0,
+        },
+      ],
+    });
+  });
+
+  it("returns zero rates when completedCalls is zero", async () => {
+    vi.mocked(prisma.campaign.findFirst).mockResolvedValueOnce({ id: campaignId } as never);
+    vi.mocked(prisma.campaignGoal.findMany).mockResolvedValueOnce([
+      {
+        id: "goal-qualified",
+        displayName: "is_qualified",
+        outputVariableName: "is_qualified",
+        expectedValue: "true",
+        agentGoal: { sortOrder: 0 },
+      } as never,
+    ]);
+    vi.mocked(prisma.call.count)
+      .mockResolvedValueOnce(25)
+      .mockResolvedValueOnce(0)
+      .mockResolvedValueOnce(0);
+    vi.mocked(prisma.callGoalResult.groupBy).mockResolvedValueOnce([]);
+
+    const result = await repo.getCampaignGoalMetrics(tenantId, campaignId);
+
+    expect(result.totalCalls).toBe(25);
+    expect(result.completedCalls).toBe(0);
+    expect(result.overallGoalRate).toBe(0);
+    expect(result.goals[0].achievementRate).toBe(0);
+  });
+
+  it("throws CampaignNotFoundError when campaign does not exist", async () => {
+    vi.mocked(prisma.campaign.findFirst).mockResolvedValueOnce(null);
+
+    await expect(
+      repo.getCampaignGoalMetrics(tenantId, campaignId),
+    ).rejects.toThrow(CampaignNotFoundError);
+  });
+
+  it("throws BatchNotFoundError when batchId does not belong to the campaign", async () => {
+    vi.mocked(prisma.campaign.findFirst).mockResolvedValueOnce({ id: campaignId } as never);
+    vi.mocked(prisma.leadBatch.findFirst).mockResolvedValueOnce(null);
+
+    await expect(
+      repo.getCampaignGoalMetrics(tenantId, campaignId, "foreign-batch-id"),
+    ).rejects.toThrow(BatchNotFoundError);
   });
 });
