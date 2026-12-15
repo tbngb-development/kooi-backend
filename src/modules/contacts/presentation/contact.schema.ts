@@ -57,6 +57,10 @@ export const toggleContactDncSchema = z.object({
   reason: z.string().trim().max(250).optional(),
 });
 
+export const updateContactNameSchema = z.object({
+  name: z.string().trim().max(120).nullable(),
+});
+
 export const adminListContactsQuerySchema = listContactsQuerySchema.extend({
   tenantId: z.string().uuid("Invalid tenant ID"),
 });
@@ -71,6 +75,7 @@ export type GetContactsStatsQuery = z.infer<typeof getContactsStatsQuerySchema>;
 export type CreateContactBody = z.infer<typeof createContactSchema>;
 export type AdminCreateContactBody = z.infer<typeof adminCreateContactSchema>;
 export type ToggleContactDncBody = z.infer<typeof toggleContactDncSchema>;
+export type UpdateContactNameBody = z.infer<typeof updateContactNameSchema>;
 export type AdminListContactsQuery = z.infer<typeof adminListContactsQuerySchema>;
 export type AdminGetContactsStatsQuery = z.infer<
   typeof adminGetContactsStatsQuerySchema

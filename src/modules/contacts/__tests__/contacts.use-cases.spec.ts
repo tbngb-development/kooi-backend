@@ -5,6 +5,7 @@ import { GetContactTimelineUseCase } from "../application/use-cases/get-contact-
 import { GetContactStatsUseCase } from "../application/use-cases/get-contact-stats.use-case";
 import { CreateContactUseCase } from "../application/use-cases/create-contact.use-case";
 import { ToggleContactDncUseCase } from "../application/use-cases/toggle-contact-dnc.use-case";
+import { UpdateContactNameUseCase } from "../application/use-cases/update-contact-name.use-case";
 import {
   ContactNotFoundError,
   InvalidContactPhoneError,
@@ -17,6 +18,7 @@ describe("Contacts Use Cases", () => {
     getStats: vi.fn(),
     create: vi.fn(),
     updateDnc: vi.fn(),
+    updateName: vi.fn(),
   };
 
   beforeEach(() => {
@@ -243,6 +245,57 @@ describe("Contacts Use Cases", () => {
           contactId: "missing",
           doNotCall: true,
           updatedByUserId: "u-1",
+        }),
+      ).rejects.toThrow(ContactNotFoundError);
+    });
+  });
+
+  describe("UpdateContactNameUseCase", () => {
+    it("trims name and converts whitespace-only name to null", async () => {
+      const useCase = new UpdateContactNameUseCase(mockContactRepo);
+      const updatedDrawer = {
+        contact: {
+          id: "c-1",
+          tenantId: "t-1",
+          phone: "+919876543210",
+          name: null,
+          doNotCall: false,
+          dncReason: null,
+          dncUpdatedAt: null,
+          dncUpdatedBy: null,
+          createdAt: new Date(),
+          updatedAt: new Date(),
+          stats: {
+            activeLeads: 1,
+            totalCalls: 0,
+            completedCalls: 0,
+            goalPassedCalls: 0,
+            doNotCall: false,
+          },
+        },
+        timeline: [],
+      };
+      vi.mocked(mockContactRepo.updateName).mockResolvedValueOnce(updatedDrawer);
+
+      const result = await useCase.execute({
+        tenantId: "t-1",
+        contactId: "c-1",
+        name: "   ",
+      });
+
+      expect(result).toEqual(updatedDrawer);
+      expect(mockContactRepo.updateName).toHaveBeenCalledWith("t-1", "c-1", null);
+    });
+
+    it("throws ContactNotFoundError when contact is missing", async () => {
+      const useCase = new UpdateContactNameUseCase(mockContactRepo);
+      vi.mocked(mockContactRepo.updateName).mockResolvedValueOnce(null);
+
+      await expect(
+        useCase.execute({
+          tenantId: "t-1",
+          contactId: "missing",
+          name: "Priya",
         }),
       ).rejects.toThrow(ContactNotFoundError);
     });

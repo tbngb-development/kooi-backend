@@ -9,6 +9,7 @@ import {
   adminListContactsQuerySchema,
   getContactTimelineQuerySchema,
   toggleContactDncSchema,
+  updateContactNameSchema,
 } from "./contact.schema";
 
 export function buildAdminContactsRoutes(
@@ -43,6 +44,12 @@ export function buildAdminContactsRoutes(
     "/:id",
     validateQuery(getContactTimelineQuerySchema),
     controller.get,
+  );
+
+  router.patch(
+    "/:id",
+    validate(updateContactNameSchema),
+    controller.updateName,
   );
 
   router.patch(

@@ -9,6 +9,7 @@ import {
   getContactTimelineQuerySchema,
   listContactsQuerySchema,
   toggleContactDncSchema,
+  updateContactNameSchema,
 } from "./contact.schema";
 
 export function buildTenantContactsRoutes(
@@ -40,6 +41,13 @@ export function buildTenantContactsRoutes(
     "/:id",
     validateQuery(getContactTimelineQuerySchema),
     controller.get,
+  );
+
+  router.patch(
+    "/:id",
+    authorize.tenantRoles("OWNER", "ADMIN"),
+    validate(updateContactNameSchema),
+    controller.updateName,
   );
 
   router.patch(

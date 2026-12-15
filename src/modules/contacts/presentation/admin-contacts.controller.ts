@@ -11,12 +11,14 @@ import type { GetContactTimelineUseCase } from "../application/use-cases/get-con
 import type { GetContactStatsUseCase } from "../application/use-cases/get-contact-stats.use-case";
 import type { CreateContactUseCase } from "../application/use-cases/create-contact.use-case";
 import type { ToggleContactDncUseCase } from "../application/use-cases/toggle-contact-dnc.use-case";
+import type { UpdateContactNameUseCase } from "../application/use-cases/update-contact-name.use-case";
 import {
   adminCreateContactSchema,
   adminGetContactsStatsQuerySchema,
   adminListContactsQuerySchema,
   getContactTimelineQuerySchema,
   toggleContactDncSchema,
+  updateContactNameSchema,
 } from "./contact.schema";
 
 export class AdminContactsController {
@@ -26,6 +28,7 @@ export class AdminContactsController {
     private readonly getContactStatsUseCase: GetContactStatsUseCase,
     private readonly createContactUseCase: CreateContactUseCase,
     private readonly toggleContactDncUseCase: ToggleContactDncUseCase,
+    private readonly updateContactNameUseCase: UpdateContactNameUseCase,
   ) {}
 
   private async resolveTenantId(
@@ -161,6 +164,28 @@ export class AdminContactsController {
           ? "Contact marked Do Not Call"
           : "Contact removed from Do Not Call",
       );
+    } catch (err) {
+      next(err);
+    }
+  };
+
+  updateName = async (
+    req: Request,
+    res: Response,
+    next: NextFunction,
+  ): Promise<void> => {
+    try {
+      const contactId = param(req, "id");
+      const tenantId = await this.resolveTenantId(req, contactId);
+      const body = updateContactNameSchema.parse(req.body);
+
+      const data = await this.updateContactNameUseCase.execute({
+        tenantId,
+        contactId,
+        name: body.name,
+      });
+
+      sendSuccess(res, data, HttpStatus.OK, "Contact updated");
     } catch (err) {
       next(err);
     }

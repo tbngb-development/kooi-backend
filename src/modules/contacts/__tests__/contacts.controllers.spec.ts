@@ -5,6 +5,7 @@ import type { GetContactTimelineUseCase } from "../application/use-cases/get-con
 import type { GetContactStatsUseCase } from "../application/use-cases/get-contact-stats.use-case";
 import type { CreateContactUseCase } from "../application/use-cases/create-contact.use-case";
 import type { ToggleContactDncUseCase } from "../application/use-cases/toggle-contact-dnc.use-case";
+import type { UpdateContactNameUseCase } from "../application/use-cases/update-contact-name.use-case";
 import { TenantContactsController } from "../presentation/tenant-contact.controller";
 import { AdminContactsController } from "../presentation/admin-contacts.controller";
 import { TenantBadRequestError } from "../../tenants/domain/tenant.errors";
@@ -24,6 +25,7 @@ describe("Contacts Controllers", () => {
   const mockGetStats = { execute: vi.fn() };
   const mockCreateContact = { execute: vi.fn() };
   const mockToggleDnc = { execute: vi.fn() };
+  const mockUpdateName = { execute: vi.fn() };
 
   const mockRes = {
     status: vi.fn().mockReturnThis(),
@@ -51,6 +53,7 @@ describe("Contacts Controllers", () => {
         mockGetStats as unknown as GetContactStatsUseCase,
         mockCreateContact as unknown as CreateContactUseCase,
         mockToggleDnc as unknown as ToggleContactDncUseCase,
+        mockUpdateName as unknown as UpdateContactNameUseCase,
       );
     });
 
@@ -156,6 +159,7 @@ describe("Contacts Controllers", () => {
         mockGetStats as unknown as GetContactStatsUseCase,
         mockCreateContact as unknown as CreateContactUseCase,
         mockToggleDnc as unknown as ToggleContactDncUseCase,
+        mockUpdateName as unknown as UpdateContactNameUseCase,
       );
     });
 
@@ -223,6 +227,31 @@ describe("Contacts Controllers", () => {
       await controller.toggleDnc(req, mockRes, mockNext);
 
       expect(mockNext).toHaveBeenCalledWith(expect.any(TenantBadRequestError));
+    });
+
+    it("updateName resolves tenantId and updates contact name", async () => {
+      vi.mocked(prisma.contact.findUnique).mockResolvedValueOnce({
+        tenantId: tenantUuid,
+      } as never);
+      mockUpdateName.execute.mockResolvedValueOnce({
+        contact: { id: contactUuid, name: "Priya" },
+        timeline: [],
+      });
+
+      const req = {
+        params: { id: contactUuid },
+        query: {},
+        body: { name: "Priya" },
+      } as unknown as Request;
+
+      await controller.updateName(req, mockRes, mockNext);
+
+      expect(mockUpdateName.execute).toHaveBeenCalledWith({
+        tenantId: tenantUuid,
+        contactId: contactUuid,
+        name: "Priya",
+      });
+      expect(mockRes.status).toHaveBeenCalledWith(200);
     });
   });
 });

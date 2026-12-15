@@ -524,4 +524,24 @@ export class PrismaContactRepository implements ContactRepository {
 
     return this.findByIdWithTimeline(tenantId, contactId);
   }
+
+  async updateName(
+    tenantId: string,
+    contactId: string,
+    name: string | null,
+  ): Promise<ContactDrawerResult | null> {
+    const existing = await prisma.contact.findFirst({
+      where: { id: contactId, tenantId },
+      select: { id: true },
+    });
+
+    if (!existing) return null;
+
+    await prisma.contact.update({
+      where: { id: contactId },
+      data: { name },
+    });
+
+    return this.findByIdWithTimeline(tenantId, contactId);
+  }
 }

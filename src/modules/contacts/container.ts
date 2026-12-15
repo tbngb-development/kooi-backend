@@ -4,6 +4,7 @@ import { GetContactTimelineUseCase } from "./application/use-cases/get-contact-t
 import { GetContactStatsUseCase } from "./application/use-cases/get-contact-stats.use-case";
 import { CreateContactUseCase } from "./application/use-cases/create-contact.use-case";
 import { ToggleContactDncUseCase } from "./application/use-cases/toggle-contact-dnc.use-case";
+import { UpdateContactNameUseCase } from "./application/use-cases/update-contact-name.use-case";
 import { TenantContactsController } from "./presentation/tenant-contact.controller";
 import { AdminContactsController } from "./presentation/admin-contacts.controller";
 
@@ -19,6 +20,7 @@ export function buildContactsModule(): ContactsModule {
   const getContactStats = new GetContactStatsUseCase(repo);
   const createContact = new CreateContactUseCase(repo);
   const toggleContactDnc = new ToggleContactDncUseCase(repo);
+  const updateContactName = new UpdateContactNameUseCase(repo);
 
   return {
     tenantController: new TenantContactsController(
@@ -27,6 +29,7 @@ export function buildContactsModule(): ContactsModule {
       getContactStats,
       createContact,
       toggleContactDnc,
+      updateContactName,
     ),
     adminController: new AdminContactsController(
       listContacts,
@@ -34,6 +37,7 @@ export function buildContactsModule(): ContactsModule {
       getContactStats,
       createContact,
       toggleContactDnc,
+      updateContactName,
     ),
   };
 }

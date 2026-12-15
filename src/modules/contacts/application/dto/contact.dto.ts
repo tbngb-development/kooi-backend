@@ -40,3 +40,9 @@ export interface ToggleContactDncInput {
   reason?: string;
   updatedByUserId: string;
 }
+
+export interface UpdateContactNameInput {
+  tenantId: string;
+  contactId: string;
+  name: string | null;
+}

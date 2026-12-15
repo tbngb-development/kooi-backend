@@ -169,4 +169,10 @@ export interface ContactRepository {
     contactId: string,
     data: UpdateContactDncData,
   ): Promise<ContactDrawerResult | null>;
+
+  updateName(
+    tenantId: string,
+    contactId: string,
+    name: string | null,
+  ): Promise<ContactDrawerResult | null>;
 }
