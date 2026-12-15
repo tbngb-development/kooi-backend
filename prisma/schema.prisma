@@ -47,6 +47,7 @@ model Tenant {
   wallet        Wallet?
   campaigns     Campaign[]
   batches       LeadBatch[]
+  contacts      Contact[]
   leads         Lead[]
   calls         Call[]
   assistants    Assistant[]
@@ -325,6 +326,31 @@ enum BatchStatus {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
+// CONTACT (Distinct Leads Top Layer)
+// ─────────────────────────────────────────────────────────────────────────────
+
+model Contact {
+  id           String    @id @default(uuid())
+  tenantId     String
+  phone        String
+  name         String?
+  doNotCall    Boolean   @default(false)
+  dncReason    String?
+  dncUpdatedAt DateTime?
+  dncUpdatedBy String?
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  tenant Tenant @relation(fields: [tenantId], references: [id])
+  leads  Lead[]
+
+  @@unique([tenantId, phone])
+  @@index([tenantId, updatedAt])
+  @@index([tenantId, name])
+  @@index([tenantId, doNotCall])
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
 // LEAD  
 // ─────────────────────────────────────────────────────────────────────────────
 
@@ -335,9 +361,9 @@ model Lead {
   email         String?
   company       String?
   status        LeadStatus      @default(PENDING)
-  doNotCall     Boolean         @default(false)
   stoppedReason LeadStopReason?
   tenantId      String
+  contactId     String?
   campaignId    String?
   batchId       String?
   assistantId   String?
@@ -351,6 +377,7 @@ model Lead {
   deletedAt   DateTime?
 
   tenant    Tenant     @relation(fields: [tenantId], references: [id])
+  contact   Contact?   @relation(fields: [contactId], references: [id], onDelete: SetNull)
   campaign  Campaign?  @relation(fields: [campaignId], references: [id])
   batch     LeadBatch? @relation(fields: [batchId], references: [id], onDelete: Cascade)
   assistant Assistant? @relation(fields: [assistantId], references: [id])
@@ -358,6 +385,8 @@ model Lead {
 
   @@unique([phone, campaignId])
   @@index([tenantId, isDeleted])
+  @@index([contactId, isDeleted])
+  @@index([tenantId, phone])
   @@index([campaignId, isDeleted])
   @@index([assistantId, isDeleted])
   @@index([type, source])

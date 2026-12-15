@@ -50,7 +50,7 @@ export class RetryFailedBatchUseCase {
         tenantId,
         campaignId,
         status: { in: ["FAILED", "NO_ANSWER", "BUSY"] },
-        doNotCall: false,
+        OR: [{ contactId: null }, { contact: { doNotCall: false } }],
         isDeleted: false,
       },
       select: { id: true },

@@ -254,13 +254,11 @@ export class PrismaWebhookRepository implements WebhookRepository {
   async updateLeadStatus(
     leadId: string,
     status: LeadStatus,
-    doNotCall?: boolean,
   ): Promise<void> {
     await prisma.lead.update({
       where: { id: leadId },
       data: {
         status,
-        ...(doNotCall !== undefined && { doNotCall }),
       },
     });
   }

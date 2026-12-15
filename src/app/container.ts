@@ -46,6 +46,10 @@ import {
   type BatchModule,
 } from "../modules/batches/container";
 import { buildLeadModule, type LeadModule } from "../modules/leads/container";
+import {
+  buildContactsModule,
+  type ContactsModule,
+} from "../modules/contacts/container";
 import { buildCallModule, type CallModule } from "../modules/calls/container";
 import {
   buildDashboardModule,
@@ -135,6 +139,7 @@ export interface AppContainer {
   tenants: TenantModule;
   campaigns: CampaignModule;
   batches: BatchModule;
+  contacts: ContactsModule;
   leads: LeadModule;
   calls: CallModule;
   dashboard: DashboardModule;
@@ -434,6 +439,7 @@ export function buildContainer(): AppContainer {
     tenants,
     campaigns,
     batches,
+    contacts: buildContactsModule(),
     leads: buildLeadModule(),
     calls,
     dashboard: buildDashboardModule(),
