@@ -248,7 +248,13 @@ export class PrismaContactRepository implements ContactRepository {
     contactId: string,
     options: ContactTimelineOptions = {},
   ): Promise<ContactDrawerResult | null> {
-    const { includeArchived = false, source, sortOrder = "desc" } = options;
+    const {
+      includeArchived = false,
+      source,
+      sortOrder = "desc",
+      page = 1,
+      limit = 10,
+    } = options;
 
     const contact = await prisma.contact.findFirst({
       where: { id: contactId, tenantId },
@@ -258,12 +264,24 @@ export class PrismaContactRepository implements ContactRepository {
 
     const sources = parseCommaList<LeadSource>(source);
     const leadOrderDir: Prisma.SortOrder = sortOrder === "asc" ? "asc" : "desc";
+    const pageNum = Math.max(1, page);
+    const limitNum = Math.min(50, Math.max(1, limit));
+
+    const timelineWhere: Prisma.LeadWhereInput = {
+      contactId,
+      tenantId,
+      ...(!includeArchived && { isDeleted: false }),
+      ...(sources.length > 0 && {
+        source: sources.length > 1 ? { in: sources } : sources[0],
+      }),
+    };
 
     const [
       activeLeads,
       totalCalls,
       completedCalls,
       goalPassedCalls,
+      totalTimelineLeads,
       timelineLeads,
     ] = await Promise.all([
       prisma.lead.count({
@@ -292,16 +310,14 @@ export class PrismaContactRepository implements ContactRepository {
           lead: { contactId, isDeleted: false },
         },
       }),
+      prisma.lead.count({
+        where: timelineWhere,
+      }),
       prisma.lead.findMany({
-        where: {
-          contactId,
-          tenantId,
-          ...(!includeArchived && { isDeleted: false }),
-          ...(sources.length > 0 && {
-            source: sources.length > 1 ? { in: sources } : sources[0],
-          }),
-        },
-        orderBy: { createdAt: leadOrderDir },
+        where: timelineWhere,
+        orderBy: [{ createdAt: leadOrderDir }, { id: leadOrderDir }],
+        skip: (pageNum - 1) * limitNum,
+        take: limitNum,
         select: {
           id: true,
           name: true,
@@ -396,6 +412,18 @@ export class PrismaContactRepository implements ContactRepository {
         assistant: l.assistant,
         calls: l.calls,
       })),
+      timelinePagination: {
+        total: totalTimelineLeads,
+        page: pageNum,
+        limit: limitNum,
+        pages:
+          totalTimelineLeads === 0
+            ? 0
+            : Math.ceil(totalTimelineLeads / limitNum),
+        hasMore:
+          totalTimelineLeads > 0 &&
+          pageNum < Math.ceil(totalTimelineLeads / limitNum),
+      },
     };
   }
 

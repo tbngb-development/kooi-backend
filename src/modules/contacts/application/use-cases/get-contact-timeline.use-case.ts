@@ -16,6 +16,8 @@ export class GetContactTimelineUseCase {
         includeArchived: input.includeArchived ?? false,
         source: input.source,
         sortOrder: input.sortOrder ?? "desc",
+        page: input.page ?? 1,
+        limit: input.limit ?? 10,
       },
     );
 

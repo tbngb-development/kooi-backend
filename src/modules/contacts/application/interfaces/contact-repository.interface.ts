@@ -104,6 +104,16 @@ export interface ContactTimelineOptions {
   includeArchived?: boolean;
   source?: string;
   sortOrder?: "asc" | "desc";
+  page?: number;
+  limit?: number;
+}
+
+export interface ContactTimelinePagination {
+  total: number;
+  page: number;
+  limit: number;
+  pages: number;
+  hasMore: boolean;
 }
 
 export interface ContactDrawerResult {
@@ -117,6 +127,7 @@ export interface ContactDrawerResult {
     };
   };
   timeline: ContactTimelineEntry[];
+  timelinePagination: ContactTimelinePagination;
 }
 
 export interface ContactStatsResult {

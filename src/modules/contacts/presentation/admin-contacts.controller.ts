@@ -86,6 +86,8 @@ export class AdminContactsController {
         includeArchived: query.includeArchived,
         source: query.source,
         sortOrder: query.sortOrder,
+        page: query.page,
+        limit: query.limit,
       });
 
       sendSuccess(res, data);

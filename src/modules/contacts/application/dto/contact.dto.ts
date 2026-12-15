@@ -18,6 +18,8 @@ export interface GetContactTimelineInput {
   includeArchived?: boolean;
   source?: string;
   sortOrder?: "asc" | "desc";
+  page?: number;
+  limit?: number;
 }
 
 export interface GetContactStatsInput {

@@ -36,6 +36,18 @@ export const getContactTimelineQuerySchema = z.object({
     .default(false),
   source: z.string().optional(),
   sortOrder: z.enum(["asc", "desc"]).optional(),
+  page: z
+    .preprocess(
+      (val) => (val === undefined || val === "" ? undefined : Number(val)),
+      z.number().int().positive(),
+    )
+    .optional(),
+  limit: z
+    .preprocess(
+      (val) => (val === undefined || val === "" ? undefined : Number(val)),
+      z.number().int().positive().max(50),
+    )
+    .optional(),
 });
 
 export const getContactsStatsQuerySchema = z.object({

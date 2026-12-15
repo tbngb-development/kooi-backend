@@ -197,11 +197,18 @@ describe("Contacts Controllers", () => {
       mockGetTimeline.execute.mockResolvedValueOnce({
         contact: { id: contactUuid },
         timeline: [],
+        timelinePagination: {
+          total: 0,
+          page: 1,
+          limit: 10,
+          pages: 0,
+          hasMore: false,
+        },
       });
 
       const req = {
         params: { id: contactUuid },
-        query: {},
+        query: { page: "2", limit: "10" },
       } as unknown as Request;
 
       await controller.get(req, mockRes, mockNext);
@@ -212,6 +219,8 @@ describe("Contacts Controllers", () => {
         includeArchived: false,
         source: undefined,
         sortOrder: undefined,
+        page: 2,
+        limit: 10,
       });
     });
 

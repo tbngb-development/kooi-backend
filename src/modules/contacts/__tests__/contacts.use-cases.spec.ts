@@ -61,7 +61,7 @@ describe("Contacts Use Cases", () => {
   });
 
   describe("GetContactTimelineUseCase", () => {
-    it("defaults includeArchived=false and sortOrder=desc", async () => {
+    it("defaults includeArchived=false, sortOrder=desc, page=1, and limit=10", async () => {
       const useCase = new GetContactTimelineUseCase(mockContactRepo);
       const drawer = {
         contact: {
@@ -84,6 +84,13 @@ describe("Contacts Use Cases", () => {
           },
         },
         timeline: [],
+        timelinePagination: {
+          total: 0,
+          page: 1,
+          limit: 10,
+          pages: 0,
+          hasMore: false,
+        },
       };
       vi.mocked(mockContactRepo.findByIdWithTimeline).mockResolvedValueOnce(drawer);
 
@@ -100,6 +107,61 @@ describe("Contacts Use Cases", () => {
           includeArchived: false,
           source: undefined,
           sortOrder: "desc",
+          page: 1,
+          limit: 10,
+        },
+      );
+    });
+
+    it("forwards explicit page and limit options", async () => {
+      const useCase = new GetContactTimelineUseCase(mockContactRepo);
+      const drawer = {
+        contact: {
+          id: "c-1",
+          tenantId: "t-1",
+          phone: "+919876543210",
+          name: "Rahul",
+          doNotCall: false,
+          dncReason: null,
+          dncUpdatedAt: null,
+          dncUpdatedBy: null,
+          createdAt: new Date(),
+          updatedAt: new Date(),
+          stats: {
+            activeLeads: 15,
+            totalCalls: 0,
+            completedCalls: 0,
+            goalPassedCalls: 0,
+            doNotCall: false,
+          },
+        },
+        timeline: [],
+        timelinePagination: {
+          total: 15,
+          page: 2,
+          limit: 5,
+          pages: 3,
+          hasMore: true,
+        },
+      };
+      vi.mocked(mockContactRepo.findByIdWithTimeline).mockResolvedValueOnce(drawer);
+
+      await useCase.execute({
+        tenantId: "t-1",
+        contactId: "c-1",
+        page: 2,
+        limit: 5,
+      });
+
+      expect(mockContactRepo.findByIdWithTimeline).toHaveBeenCalledWith(
+        "t-1",
+        "c-1",
+        {
+          includeArchived: false,
+          source: undefined,
+          sortOrder: "desc",
+          page: 2,
+          limit: 5,
         },
       );
     });
@@ -217,6 +279,13 @@ describe("Contacts Use Cases", () => {
           },
         },
         timeline: [],
+        timelinePagination: {
+          total: 0,
+          page: 1,
+          limit: 10,
+          pages: 0,
+          hasMore: false,
+        },
       };
       vi.mocked(mockContactRepo.updateDnc).mockResolvedValueOnce(updatedDrawer);
 
@@ -274,6 +343,13 @@ describe("Contacts Use Cases", () => {
           },
         },
         timeline: [],
+        timelinePagination: {
+          total: 0,
+          page: 1,
+          limit: 10,
+          pages: 0,
+          hasMore: false,
+        },
       };
       vi.mocked(mockContactRepo.updateName).mockResolvedValueOnce(updatedDrawer);
 
