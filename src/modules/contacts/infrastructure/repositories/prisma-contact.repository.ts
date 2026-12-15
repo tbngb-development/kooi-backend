@@ -302,7 +302,18 @@ export class PrismaContactRepository implements ContactRepository {
           }),
         },
         orderBy: { createdAt: leadOrderDir },
-        include: {
+        select: {
+          id: true,
+          name: true,
+          phone: true,
+          status: true,
+          stoppedReason: true,
+          type: true,
+          source: true,
+          isDeleted: true,
+          deletedAt: true,
+          createdAt: true,
+          updatedAt: true,
           campaign: {
             select: {
               id: true,
@@ -372,13 +383,10 @@ export class PrismaContactRepository implements ContactRepository {
         id: l.id,
         name: l.name,
         phone: l.phone,
-        email: l.email,
-        company: l.company,
         status: l.status,
         stoppedReason: l.stoppedReason,
         type: l.type,
         source: l.source,
-        metadata: l.metadata as Record<string, unknown> | null,
         isDeleted: l.isDeleted,
         deletedAt: l.deletedAt,
         createdAt: l.createdAt,

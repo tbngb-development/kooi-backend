@@ -73,13 +73,10 @@ export interface ContactTimelineEntry {
   id: string;
   name: string | null;
   phone: string;
-  email: string | null;
-  company: string | null;
   status: LeadStatus;
   stoppedReason: LeadStopReason | null;
   type: LeadType;
   source: LeadSource;
-  metadata: Record<string, unknown> | null;
   isDeleted: boolean;
   deletedAt: Date | null;
   createdAt: Date;
