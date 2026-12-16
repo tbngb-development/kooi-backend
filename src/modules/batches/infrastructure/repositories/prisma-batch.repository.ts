@@ -17,6 +17,10 @@ import type {
 } from "../../application/interfaces/batch-repository.interface";
 import type { LeadBatchEntityData } from "../../domain/entities/lead-batch.entity";
 import {
+  normalizeContactPhone,
+  upsertContactsForLeads,
+} from "../../../contacts/infrastructure/contact-sync.helper";
+import {
   type BatchStatus,
   LeadStatus,
   type VoiceProvider,
@@ -436,23 +440,44 @@ export class PrismaBatchRepository implements BatchRepository {
   }
 
   async createLeads(leads: CreateLeadData[]): Promise<number> {
-    const mappedData = leads.map((l) => ({
-      name: l.name,
-      phone: l.phone,
-      email: l.email,
-      company: l.company,
-      tenantId: l.tenantId,
-      campaignId: l.campaignId,
-      batchId: l.batchId,
-      metadata: l.metadata as Prisma.InputJsonValue,
-      status: LeadStatus.PENDING,
-    }));
-    const result = await prisma.lead.createMany({
-      data: mappedData,
-      skipDuplicates: true,
-    });
+    if (leads.length === 0) return 0;
 
-    return result.count;
+    return prisma.$transaction(async (tx) => {
+      const contactMap = await upsertContactsForLeads(
+        tx,
+        leads.map((l) => ({
+          tenantId: l.tenantId,
+          phone: l.phone,
+          name: l.name,
+        })),
+      );
+
+      const mappedData = leads.map((l) => {
+        const normalizedPhone = normalizeContactPhone(l.phone);
+        const contactId =
+          contactMap.get(`${l.tenantId}:${normalizedPhone}`) ?? null;
+
+        return {
+          name: l.name,
+          phone: l.phone,
+          email: l.email,
+          company: l.company,
+          tenantId: l.tenantId,
+          contactId,
+          campaignId: l.campaignId,
+          batchId: l.batchId,
+          metadata: l.metadata as Prisma.InputJsonValue,
+          status: LeadStatus.PENDING,
+        };
+      });
+
+      const result = await tx.lead.createMany({
+        data: mappedData,
+        skipDuplicates: true,
+      });
+
+      return result.count;
+    });
   }
 
   async getStats(
@@ -511,7 +536,7 @@ export class PrismaBatchRepository implements BatchRepository {
       where: {
         batchId,
         status: { in: ["PENDING", "STOPPED"] },
-        doNotCall: false,
+        OR: [{ contactId: null }, { contact: { doNotCall: false } }],
         isDeleted: false,
       },
     });
@@ -558,7 +583,7 @@ export class PrismaBatchRepository implements BatchRepository {
       where: {
         batchId: oldBatchId,
         status: { in: ["PENDING", "STOPPED"] },
-        doNotCall: false,
+        OR: [{ contactId: null }, { contact: { doNotCall: false } }],
       },
       data: {
         batchId: newBatchId,
@@ -576,7 +601,11 @@ export class PrismaBatchRepository implements BatchRepository {
   ): Promise<number> {
     if (leadIds.length === 0) return 0;
     const result = await prisma.lead.updateMany({
-      where: { id: { in: leadIds }, doNotCall: false, isDeleted: false },
+      where: {
+        id: { in: leadIds },
+        OR: [{ contactId: null }, { contact: { doNotCall: false } }],
+        isDeleted: false,
+      },
       data: { batchId: newBatchId, status: "PENDING", stoppedReason: null },
     });
     return result.count;

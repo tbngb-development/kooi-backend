@@ -134,7 +134,6 @@ export interface WebhookRepository {
   updateLeadStatus(
     leadId: string,
     status: LeadStatus,
-    doNotCall?: boolean,
   ): Promise<void>;
 
   incrementTerminalStats(
