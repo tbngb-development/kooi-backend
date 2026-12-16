@@ -75,6 +75,7 @@ export class PrismaWalletIncidentStateRepository
       if (retriesRemaining <= 0) {
         throw new Error(
           `Unique constraint violation claiming incident for tenant ${input.tenantId}, but singleton record could not be resolved`,
+          { cause: err },
         );
       }
 
@@ -138,6 +139,7 @@ export class PrismaWalletIncidentStateRepository
       if (retriesRemaining <= 0) {
         throw new Error(
           `Unique constraint violation claiming warning for tenant ${input.tenantId}, but singleton record could not be resolved`,
+          { cause: err },
         );
       }
 

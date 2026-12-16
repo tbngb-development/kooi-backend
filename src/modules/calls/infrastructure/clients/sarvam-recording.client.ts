@@ -108,12 +108,15 @@ export class SarvamRecordingClient implements ISarvamRecordingClient {
         // 500, 502, 503, 504 - retryable
         throw new Error(
           `Sarvam recording upstream server error: HTTP ${status}`,
+          { cause: err },
         );
       }
 
       // Network errors, DNS resolution, timeouts - retryable
       const message = err instanceof Error ? err.message : String(err);
-      throw new Error(`Sarvam recording network error: ${message}`);
+      throw new Error(`Sarvam recording network error: ${message}`, {
+        cause: err,
+      });
     }
   }
 }

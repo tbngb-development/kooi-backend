@@ -8,7 +8,7 @@ export class SarvamApiKeyMapper {
   ) {}
 
   toResponseDTO(entity: SarvamApiKeyWithTenant): SarvamApiKeyResponseDTO {
-    let maskedApiKey = "••••••••";
+    let maskedApiKey: string;
     try {
       const decrypted = this.encryptionService.decrypt(entity.apiKeyEncrypted);
       maskedApiKey = this.encryptionService.maskKey(decrypted);
