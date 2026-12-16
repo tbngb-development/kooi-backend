@@ -1,4 +1,4 @@
-import { Prisma, type DiscordEventOutbox } from "@prisma/client";
+import type { Prisma,  DiscordEventOutbox } from "@prisma/client";
 import prisma from "../../database/prisma";
 import type { DiscordEvent } from "./discordevents-publisher";
 

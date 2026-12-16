@@ -10,6 +10,7 @@ export default tseslint.config(
             "node_modules/**",
             "src/generated/**",
             "generated/**",
+            ".agents/**",
             "*.config.js",
             "*.config.mjs",
         ],
@@ -58,6 +59,41 @@ export default tseslint.config(
         },
     },
 
-    // 5. Disable ESLint rules that might conflict with Prettier
+    // 5. Node.js ESM Scripts
+    {
+        files: ["scripts/**/*.mjs"],
+        languageOptions: {
+            ecmaVersion: "latest",
+            sourceType: "module",
+            globals: {
+                Buffer: "readonly",
+                URL: "readonly",
+                clearInterval: "readonly",
+                clearTimeout: "readonly",
+                console: "readonly",
+                process: "readonly",
+                setInterval: "readonly",
+                setTimeout: "readonly",
+            },
+        },
+    },
+
+    // 6. Test Files & CLI Seed Scripts
+    {
+        files: ["src/**/__tests__/**/*.ts", "src/**/*.spec.ts", "src/**/*.test.ts"],
+        rules: {
+            "@typescript-eslint/no-explicit-any": "off",
+            "@typescript-eslint/no-non-null-assertion": "off",
+        },
+    },
+    {
+        files: ["src/seeds/**/*.ts"],
+        rules: {
+            "no-console": "off",
+            "no-process-exit": "off",
+        },
+    },
+
+    // 7. Disable ESLint rules that might conflict with Prettier
     prettierConfig,
 );
