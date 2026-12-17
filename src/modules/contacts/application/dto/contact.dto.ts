@@ -6,7 +6,7 @@ export interface ListContactsInput {
   search?: string;
   dateFrom?: string;
   dateTo?: string;
-  sortBy?: "updatedAt" | "createdAt" | "name" | "leadsCount";
+  sortBy?: "updatedAt" | "createdAt" | "name" | "attemptsCount";
   sortOrder?: "asc" | "desc";
   page?: number;
   limit?: number;
@@ -15,16 +15,8 @@ export interface ListContactsInput {
 export interface GetContactTimelineInput {
   tenantId: string;
   contactId: string;
-  includeArchived?: boolean;
-  source?: string;
-  sortOrder?: "asc" | "desc";
   page?: number;
   limit?: number;
-}
-
-export interface GetContactStatsInput {
-  tenantId: string;
-  campaignId?: string;
 }
 
 export interface CreateContactInput {

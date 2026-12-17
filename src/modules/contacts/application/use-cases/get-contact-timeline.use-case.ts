@@ -13,9 +13,6 @@ export class GetContactTimelineUseCase {
       input.tenantId,
       input.contactId,
       {
-        includeArchived: input.includeArchived ?? false,
-        source: input.source,
-        sortOrder: input.sortOrder ?? "desc",
         page: input.page ?? 1,
         limit: input.limit ?? 10,
       },

@@ -2,7 +2,6 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import type { ContactRepository } from "../application/interfaces/contact-repository.interface";
 import { ListContactsUseCase } from "../application/use-cases/list-contacts.use-case";
 import { GetContactTimelineUseCase } from "../application/use-cases/get-contact-timeline.use-case";
-import { GetContactStatsUseCase } from "../application/use-cases/get-contact-stats.use-case";
 import { CreateContactUseCase } from "../application/use-cases/create-contact.use-case";
 import { ToggleContactDncUseCase } from "../application/use-cases/toggle-contact-dnc.use-case";
 import { UpdateContactNameUseCase } from "../application/use-cases/update-contact-name.use-case";
@@ -15,7 +14,6 @@ describe("Contacts Use Cases", () => {
   const mockContactRepo: ContactRepository = {
     list: vi.fn(),
     findByIdWithTimeline: vi.fn(),
-    getStats: vi.fn(),
     create: vi.fn(),
     updateDnc: vi.fn(),
     updateName: vi.fn(),
@@ -38,7 +36,7 @@ describe("Contacts Use Cases", () => {
         tenantId: "t-1",
         search: "Rahul",
         source: "CAMPAIGN",
-        sortBy: "updatedAt",
+        sortBy: "attemptsCount",
         sortOrder: "desc",
         page: 2,
         limit: 10,
@@ -52,7 +50,7 @@ describe("Contacts Use Cases", () => {
         search: "Rahul",
         dateFrom: undefined,
         dateTo: undefined,
-        sortBy: "updatedAt",
+        sortBy: "attemptsCount",
         sortOrder: "desc",
         page: 2,
         limit: 10,
@@ -61,7 +59,7 @@ describe("Contacts Use Cases", () => {
   });
 
   describe("GetContactTimelineUseCase", () => {
-    it("defaults includeArchived=false, sortOrder=desc, page=1, and limit=10", async () => {
+    it("defaults page=1 and limit=10", async () => {
       const useCase = new GetContactTimelineUseCase(mockContactRepo);
       const drawer = {
         contact: {
@@ -75,13 +73,6 @@ describe("Contacts Use Cases", () => {
           dncUpdatedBy: null,
           createdAt: new Date(),
           updatedAt: new Date(),
-          stats: {
-            activeLeads: 2,
-            totalCalls: 3,
-            completedCalls: 2,
-            goalPassedCalls: 1,
-            doNotCall: false,
-          },
         },
         timeline: [],
         timelinePagination: {
@@ -104,9 +95,6 @@ describe("Contacts Use Cases", () => {
         "t-1",
         "c-1",
         {
-          includeArchived: false,
-          source: undefined,
-          sortOrder: "desc",
           page: 1,
           limit: 10,
         },
@@ -127,13 +115,6 @@ describe("Contacts Use Cases", () => {
           dncUpdatedBy: null,
           createdAt: new Date(),
           updatedAt: new Date(),
-          stats: {
-            activeLeads: 15,
-            totalCalls: 0,
-            completedCalls: 0,
-            goalPassedCalls: 0,
-            doNotCall: false,
-          },
         },
         timeline: [],
         timelinePagination: {
@@ -157,9 +138,6 @@ describe("Contacts Use Cases", () => {
         "t-1",
         "c-1",
         {
-          includeArchived: false,
-          source: undefined,
-          sortOrder: "desc",
           page: 2,
           limit: 5,
         },
@@ -179,27 +157,6 @@ describe("Contacts Use Cases", () => {
     });
   });
 
-  describe("GetContactStatsUseCase", () => {
-    it("delegates tenantId and campaignId to ContactRepository.getStats", async () => {
-      const useCase = new GetContactStatsUseCase(mockContactRepo);
-      const stats = {
-        totalContacts: 10,
-        contactsWithActiveLeads: 8,
-        contactsWithCalls: 6,
-        doNotCallContacts: 1,
-      };
-      vi.mocked(mockContactRepo.getStats).mockResolvedValueOnce(stats);
-
-      const result = await useCase.execute({
-        tenantId: "t-1",
-        campaignId: "camp-1",
-      });
-
-      expect(result).toEqual(stats);
-      expect(mockContactRepo.getStats).toHaveBeenCalledWith("t-1", "camp-1");
-    });
-  });
-
   describe("CreateContactUseCase", () => {
     it("normalizes Indian phone number, trims name, and creates contact", async () => {
       const useCase = new CreateContactUseCase(mockContactRepo);
@@ -214,7 +171,7 @@ describe("Contacts Use Cases", () => {
         dncUpdatedBy: null,
         createdAt: new Date(),
         updatedAt: new Date(),
-        activeLeadsCount: 0,
+        leadAttemptsCount: 0,
         campaignsCount: 0,
         totalCallsCount: 0,
         lastCallAt: null,
@@ -270,13 +227,6 @@ describe("Contacts Use Cases", () => {
           dncUpdatedBy: "u-1",
           createdAt: new Date(),
           updatedAt: new Date(),
-          stats: {
-            activeLeads: 1,
-            totalCalls: 0,
-            completedCalls: 0,
-            goalPassedCalls: 0,
-            doNotCall: true,
-          },
         },
         timeline: [],
         timelinePagination: {
@@ -334,13 +284,6 @@ describe("Contacts Use Cases", () => {
           dncUpdatedBy: null,
           createdAt: new Date(),
           updatedAt: new Date(),
-          stats: {
-            activeLeads: 1,
-            totalCalls: 0,
-            completedCalls: 0,
-            goalPassedCalls: 0,
-            doNotCall: false,
-          },
         },
         timeline: [],
         timelinePagination: {
