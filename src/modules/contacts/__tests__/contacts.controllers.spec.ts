@@ -198,9 +198,6 @@ describe("Contacts Controllers", () => {
       expect(mockGetTimeline.execute).toHaveBeenCalledWith({
         tenantId: tenantUuid,
         contactId: contactUuid,
-        includeArchived: false,
-        source: undefined,
-        sortOrder: undefined,
         page: 2,
         limit: 10,
       });

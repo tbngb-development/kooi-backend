@@ -30,12 +30,6 @@ export const listContactsQuerySchema = z.object({
 });
 
 export const getContactTimelineQuerySchema = z.object({
-  includeArchived: z
-    .preprocess((val) => val === "true" || val === true, z.boolean())
-    .optional()
-    .default(false),
-  source: z.string().optional(),
-  sortOrder: z.enum(["asc", "desc"]).optional(),
   page: z
     .preprocess(
       (val) => (val === undefined || val === "" ? undefined : Number(val)),

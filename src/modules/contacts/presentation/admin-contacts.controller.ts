@@ -80,9 +80,6 @@ export class AdminContactsController {
       const data = await this.getContactTimelineUseCase.execute({
         tenantId,
         contactId,
-        includeArchived: query.includeArchived,
-        source: query.source,
-        sortOrder: query.sortOrder,
         page: query.page,
         limit: query.limit,
       });

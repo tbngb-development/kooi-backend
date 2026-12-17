@@ -57,9 +57,6 @@ export class TenantContactsController {
       const data = await this.getContactTimelineUseCase.execute({
         tenantId,
         contactId: param(req, "id"),
-        includeArchived: query.includeArchived,
-        source: query.source,
-        sortOrder: query.sortOrder,
         page: query.page,
         limit: query.limit,
       });

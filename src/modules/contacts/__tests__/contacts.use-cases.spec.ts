@@ -59,7 +59,7 @@ describe("Contacts Use Cases", () => {
   });
 
   describe("GetContactTimelineUseCase", () => {
-    it("defaults includeArchived=false, sortOrder=desc, page=1, and limit=10", async () => {
+    it("defaults page=1 and limit=10", async () => {
       const useCase = new GetContactTimelineUseCase(mockContactRepo);
       const drawer = {
         contact: {
@@ -73,13 +73,6 @@ describe("Contacts Use Cases", () => {
           dncUpdatedBy: null,
           createdAt: new Date(),
           updatedAt: new Date(),
-          stats: {
-            activeLeads: 2,
-            totalCalls: 3,
-            completedCalls: 2,
-            goalPassedCalls: 1,
-            doNotCall: false,
-          },
         },
         timeline: [],
         timelinePagination: {
@@ -102,9 +95,6 @@ describe("Contacts Use Cases", () => {
         "t-1",
         "c-1",
         {
-          includeArchived: false,
-          source: undefined,
-          sortOrder: "desc",
           page: 1,
           limit: 10,
         },
@@ -125,13 +115,6 @@ describe("Contacts Use Cases", () => {
           dncUpdatedBy: null,
           createdAt: new Date(),
           updatedAt: new Date(),
-          stats: {
-            activeLeads: 15,
-            totalCalls: 0,
-            completedCalls: 0,
-            goalPassedCalls: 0,
-            doNotCall: false,
-          },
         },
         timeline: [],
         timelinePagination: {
@@ -155,9 +138,6 @@ describe("Contacts Use Cases", () => {
         "t-1",
         "c-1",
         {
-          includeArchived: false,
-          source: undefined,
-          sortOrder: "desc",
           page: 2,
           limit: 5,
         },
@@ -247,13 +227,6 @@ describe("Contacts Use Cases", () => {
           dncUpdatedBy: "u-1",
           createdAt: new Date(),
           updatedAt: new Date(),
-          stats: {
-            activeLeads: 1,
-            totalCalls: 0,
-            completedCalls: 0,
-            goalPassedCalls: 0,
-            doNotCall: true,
-          },
         },
         timeline: [],
         timelinePagination: {
@@ -311,13 +284,6 @@ describe("Contacts Use Cases", () => {
           dncUpdatedBy: null,
           createdAt: new Date(),
           updatedAt: new Date(),
-          stats: {
-            activeLeads: 1,
-            totalCalls: 0,
-            completedCalls: 0,
-            goalPassedCalls: 0,
-            doNotCall: false,
-          },
         },
         timeline: [],
         timelinePagination: {

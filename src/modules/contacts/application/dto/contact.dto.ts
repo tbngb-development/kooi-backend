@@ -15,9 +15,6 @@ export interface ListContactsInput {
 export interface GetContactTimelineInput {
   tenantId: string;
   contactId: string;
-  includeArchived?: boolean;
-  source?: string;
-  sortOrder?: "asc" | "desc";
   page?: number;
   limit?: number;
 }

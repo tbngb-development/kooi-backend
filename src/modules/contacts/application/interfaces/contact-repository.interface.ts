@@ -101,9 +101,6 @@ export interface ContactTimelineEntry {
 }
 
 export interface ContactTimelineOptions {
-  includeArchived?: boolean;
-  source?: string;
-  sortOrder?: "asc" | "desc";
   page?: number;
   limit?: number;
 }
@@ -117,15 +114,7 @@ export interface ContactTimelinePagination {
 }
 
 export interface ContactDrawerResult {
-  contact: ContactEntityData & {
-    stats: {
-      activeLeads: number;
-      totalCalls: number;
-      completedCalls: number;
-      goalPassedCalls: number;
-      doNotCall: boolean;
-    };
-  };
+  contact: ContactEntityData;
   timeline: ContactTimelineEntry[];
   timelinePagination: ContactTimelinePagination;
 }

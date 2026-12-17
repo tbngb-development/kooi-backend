@@ -247,13 +247,7 @@ export class PrismaContactRepository implements ContactRepository {
     contactId: string,
     options: ContactTimelineOptions = {},
   ): Promise<ContactDrawerResult | null> {
-    const {
-      includeArchived = false,
-      source,
-      sortOrder = "desc",
-      page = 1,
-      limit = 10,
-    } = options;
+    const { page = 1, limit = 10 } = options;
 
     const contact = await prisma.contact.findFirst({
       where: { id: contactId, tenantId },
@@ -261,60 +255,23 @@ export class PrismaContactRepository implements ContactRepository {
 
     if (!contact) return null;
 
-    const sources = parseCommaList<LeadSource>(source);
-    const leadOrderDir: Prisma.SortOrder = sortOrder === "asc" ? "asc" : "desc";
     const pageNum = Math.max(1, page);
     const limitNum = Math.min(50, Math.max(1, limit));
 
     const timelineWhere: Prisma.LeadWhereInput = {
       contactId,
       tenantId,
-      ...(!includeArchived && { isDeleted: false }),
-      ...(sources.length > 0 && {
-        source: sources.length > 1 ? { in: sources } : sources[0],
-      }),
+      isDeleted: false,
+      calls: { some: { isDeleted: false } },
     };
 
-    const [
-      activeLeads,
-      totalCalls,
-      completedCalls,
-      goalPassedCalls,
-      totalTimelineLeads,
-      timelineLeads,
-    ] = await Promise.all([
-      prisma.lead.count({
-        where: { contactId, tenantId, isDeleted: false },
-      }),
-      prisma.call.count({
-        where: {
-          tenantId,
-          isDeleted: false,
-          lead: { contactId, isDeleted: false },
-        },
-      }),
-      prisma.call.count({
-        where: {
-          tenantId,
-          isDeleted: false,
-          status: "COMPLETED",
-          lead: { contactId, isDeleted: false },
-        },
-      }),
-      prisma.call.count({
-        where: {
-          tenantId,
-          isDeleted: false,
-          goalPassed: true,
-          lead: { contactId, isDeleted: false },
-        },
-      }),
+    const [totalTimelineLeads, timelineLeads] = await Promise.all([
       prisma.lead.count({
         where: timelineWhere,
       }),
       prisma.lead.findMany({
         where: timelineWhere,
-        orderBy: [{ createdAt: leadOrderDir }, { id: leadOrderDir }],
+        orderBy: [{ createdAt: "desc" }, { id: "desc" }],
         skip: (pageNum - 1) * limitNum,
         take: limitNum,
         select: {
@@ -352,8 +309,8 @@ export class PrismaContactRepository implements ContactRepository {
             },
           },
           calls: {
-            where: includeArchived ? undefined : { isDeleted: false },
-            orderBy: { createdAt: leadOrderDir },
+            where: { isDeleted: false },
+            orderBy: { createdAt: "desc" },
             select: {
               id: true,
               provider: true,
@@ -386,13 +343,6 @@ export class PrismaContactRepository implements ContactRepository {
         dncUpdatedBy: contact.dncUpdatedBy,
         createdAt: contact.createdAt,
         updatedAt: contact.updatedAt,
-        stats: {
-          activeLeads,
-          totalCalls,
-          completedCalls,
-          goalPassedCalls,
-          doNotCall: contact.doNotCall,
-        },
       },
       timeline: timelineLeads.map((l) => ({
         id: l.id,
