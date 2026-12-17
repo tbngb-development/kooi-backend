@@ -6,7 +6,6 @@ import type {
   ContactDrawerResult,
   ContactLatestLeadSummary,
   ContactRepository,
-  ContactStatsResult,
   ContactTimelineOptions,
   CreateContactRecordData,
   ListContactsFilters,
@@ -89,7 +88,7 @@ export class PrismaContactRepository implements ContactRepository {
       case "name":
         orderBy = { name: orderDir };
         break;
-      case "leadsCount":
+      case "attemptsCount":
         orderBy = { leads: { _count: orderDir } };
         break;
       case "updatedAt":
@@ -155,7 +154,7 @@ export class PrismaContactRepository implements ContactRepository {
     });
 
     interface ContactAggregate {
-      activeLeadsCount: number;
+      leadAttemptsCount: number;
       campaigns: Set<string>;
       totalCallsCount: number;
       lastCallAt: Date | null;
@@ -165,7 +164,7 @@ export class PrismaContactRepository implements ContactRepository {
     const aggMap = new Map<string, ContactAggregate>();
     for (const id of contactIds) {
       aggMap.set(id, {
-        activeLeadsCount: 0,
+        leadAttemptsCount: 0,
         campaigns: new Set<string>(),
         totalCallsCount: 0,
         lastCallAt: null,
@@ -178,7 +177,7 @@ export class PrismaContactRepository implements ContactRepository {
       const agg = aggMap.get(lead.contactId);
       if (!agg) continue;
 
-      agg.activeLeadsCount += 1;
+      agg.leadAttemptsCount += 1;
       if (lead.campaignId) {
         agg.campaigns.add(lead.campaignId);
       }
@@ -207,7 +206,7 @@ export class PrismaContactRepository implements ContactRepository {
 
     const items: ContactCardItem[] = contacts.map((c) => {
       const agg = aggMap.get(c.id) ?? {
-        activeLeadsCount: 0,
+        leadAttemptsCount: 0,
         campaigns: new Set<string>(),
         totalCallsCount: 0,
         lastCallAt: null,
@@ -224,7 +223,7 @@ export class PrismaContactRepository implements ContactRepository {
         dncUpdatedBy: c.dncUpdatedBy,
         createdAt: c.createdAt,
         updatedAt: c.updatedAt,
-        activeLeadsCount: agg.activeLeadsCount,
+        leadAttemptsCount: agg.leadAttemptsCount,
         campaignsCount: agg.campaigns.size,
         totalCallsCount: agg.totalCallsCount,
         lastCallAt: agg.lastCallAt,
@@ -427,73 +426,6 @@ export class PrismaContactRepository implements ContactRepository {
     };
   }
 
-  async getStats(
-    tenantId: string,
-    campaignId?: string,
-  ): Promise<ContactStatsResult> {
-    const campaignScope: Prisma.ContactWhereInput = campaignId
-      ? {
-          leads: {
-            some: {
-              campaignId,
-              isDeleted: false,
-            },
-          },
-        }
-      : {};
-
-    const [
-      totalContacts,
-      contactsWithActiveLeads,
-      contactsWithCalls,
-      doNotCallContacts,
-    ] = await Promise.all([
-      prisma.contact.count({
-        where: {
-          tenantId,
-          ...campaignScope,
-        },
-      }),
-      prisma.contact.count({
-        where: {
-          tenantId,
-          leads: {
-            some: {
-              isDeleted: false,
-              ...(campaignId && { campaignId }),
-            },
-          },
-        },
-      }),
-      prisma.contact.count({
-        where: {
-          tenantId,
-          leads: {
-            some: {
-              isDeleted: false,
-              ...(campaignId && { campaignId }),
-              calls: { some: { isDeleted: false } },
-            },
-          },
-        },
-      }),
-      prisma.contact.count({
-        where: {
-          tenantId,
-          ...campaignScope,
-          doNotCall: true,
-        },
-      }),
-    ]);
-
-    return {
-      totalContacts,
-      contactsWithActiveLeads,
-      contactsWithCalls,
-      doNotCallContacts,
-    };
-  }
-
   async create(data: CreateContactRecordData): Promise<ContactCardItem> {
     try {
       const contact = await prisma.contact.create({
@@ -519,7 +451,7 @@ export class PrismaContactRepository implements ContactRepository {
         dncUpdatedBy: contact.dncUpdatedBy,
         createdAt: contact.createdAt,
         updatedAt: contact.updatedAt,
-        activeLeadsCount: 0,
+        leadAttemptsCount: 0,
         campaignsCount: 0,
         totalCallsCount: 0,
         lastCallAt: null,

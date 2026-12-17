@@ -13,7 +13,7 @@ export const listContactsQuerySchema = z.object({
     .string()
     .datetime({ message: "Invalid dateTo ISO format" })
     .optional(),
-  sortBy: z.enum(["updatedAt", "createdAt", "name", "leadsCount"]).optional(),
+  sortBy: z.enum(["updatedAt", "createdAt", "name", "attemptsCount"]).optional(),
   sortOrder: z.enum(["asc", "desc"]).optional(),
   page: z
     .preprocess(
@@ -50,10 +50,6 @@ export const getContactTimelineQuerySchema = z.object({
     .optional(),
 });
 
-export const getContactsStatsQuerySchema = z.object({
-  campaignId: z.string().uuid("Invalid campaign ID").optional(),
-});
-
 export const createContactSchema = z.object({
   phone: z.string().trim().min(7, "Phone number is required"),
   name: z.string().trim().max(120).optional().nullable(),
@@ -77,18 +73,10 @@ export const adminListContactsQuerySchema = listContactsQuerySchema.extend({
   tenantId: z.string().uuid("Invalid tenant ID"),
 });
 
-export const adminGetContactsStatsQuerySchema = getContactsStatsQuerySchema.extend({
-  tenantId: z.string().uuid("Invalid tenant ID"),
-});
-
 export type ListContactsQuery = z.infer<typeof listContactsQuerySchema>;
 export type GetContactTimelineQuery = z.infer<typeof getContactTimelineQuerySchema>;
-export type GetContactsStatsQuery = z.infer<typeof getContactsStatsQuerySchema>;
 export type CreateContactBody = z.infer<typeof createContactSchema>;
 export type AdminCreateContactBody = z.infer<typeof adminCreateContactSchema>;
 export type ToggleContactDncBody = z.infer<typeof toggleContactDncSchema>;
 export type UpdateContactNameBody = z.infer<typeof updateContactNameSchema>;
 export type AdminListContactsQuery = z.infer<typeof adminListContactsQuerySchema>;
-export type AdminGetContactsStatsQuery = z.infer<
-  typeof adminGetContactsStatsQuerySchema
->;

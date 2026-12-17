@@ -5,7 +5,6 @@ import type { AuthorizeMiddleware } from "../../../shared/middleware/authorize";
 import { validate, validateQuery } from "../../../shared/middleware/validate";
 import {
   adminCreateContactSchema,
-  adminGetContactsStatsQuerySchema,
   adminListContactsQuerySchema,
   getContactTimelineQuerySchema,
   toggleContactDncSchema,
@@ -21,12 +20,6 @@ export function buildAdminContactsRoutes(
 
   router.use(authenticate.admin());
   router.use(authorize.platformAdmin());
-
-  router.get(
-    "/stats",
-    validateQuery(adminGetContactsStatsQuerySchema),
-    controller.stats,
-  );
 
   router.get(
     "/",

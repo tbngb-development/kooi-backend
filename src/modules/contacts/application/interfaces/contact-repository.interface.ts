@@ -19,7 +19,7 @@ export interface ListContactsFilters {
   search?: string;
   dateFrom?: string;
   dateTo?: string;
-  sortBy?: "updatedAt" | "createdAt" | "name" | "leadsCount";
+  sortBy?: "updatedAt" | "createdAt" | "name" | "attemptsCount";
   sortOrder?: "asc" | "desc";
   page?: number;
   limit?: number;
@@ -36,7 +36,7 @@ export interface ContactLatestLeadSummary {
 }
 
 export interface ContactCardItem extends ContactEntityData {
-  activeLeadsCount: number;
+  leadAttemptsCount: number;
   campaignsCount: number;
   totalCallsCount: number;
   lastCallAt: Date | null;
@@ -130,13 +130,6 @@ export interface ContactDrawerResult {
   timelinePagination: ContactTimelinePagination;
 }
 
-export interface ContactStatsResult {
-  totalContacts: number;
-  contactsWithActiveLeads: number;
-  contactsWithCalls: number;
-  doNotCallContacts: number;
-}
-
 export interface CreateContactRecordData {
   tenantId: string;
   phone: string;
@@ -164,11 +157,6 @@ export interface ContactRepository {
     contactId: string,
     options?: ContactTimelineOptions,
   ): Promise<ContactDrawerResult | null>;
-
-  getStats(
-    tenantId: string,
-    campaignId?: string,
-  ): Promise<ContactStatsResult>;
 
   create(data: CreateContactRecordData): Promise<ContactCardItem>;
 

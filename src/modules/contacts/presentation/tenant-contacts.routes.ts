@@ -5,7 +5,6 @@ import type { AuthorizeMiddleware } from "../../../shared/middleware/authorize";
 import { validate, validateQuery } from "../../../shared/middleware/validate";
 import {
   createContactSchema,
-  getContactsStatsQuerySchema,
   getContactTimelineQuerySchema,
   listContactsQuerySchema,
   toggleContactDncSchema,
@@ -20,13 +19,6 @@ export function buildTenantContactsRoutes(
   const router = Router();
 
   router.use(authenticate.tenant());
-
-  // Fixed routes must be registered before parameterized /:id
-  router.get(
-    "/stats",
-    validateQuery(getContactsStatsQuerySchema),
-    controller.stats,
-  );
 
   router.get("/", validateQuery(listContactsQuerySchema), controller.list);
 
