@@ -93,7 +93,19 @@ export class TenantCampaignController {
     try {
       const { tenantId } = this.getTenant(req);
       const payload = req.body as CreateCampaignInput;
-      const data = await this.createCampaignUseCase.execute(tenantId, payload);
+      const imageFile = req.file
+        ? {
+            buffer: req.file.buffer,
+            originalName: req.file.originalname,
+            mimeType: req.file.mimetype,
+            size: req.file.size,
+          }
+        : undefined;
+      const data = await this.createCampaignUseCase.execute(
+        tenantId,
+        payload,
+        imageFile,
+      );
       sendSuccess(res, data, HttpStatus.CREATED);
     } catch (err) {
       next(err);
