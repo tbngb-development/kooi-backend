@@ -8,6 +8,7 @@ export interface CampaignEntityData {
   id: string;
   name: string;
   description: string | null;
+  imageUrl?: string | null;
   status: CampaignStatus;
   tenantId: string;
   assistantId?: string | null;
@@ -37,6 +38,9 @@ export class CampaignEntity {
 
   get id(): string {
     return this.data.id;
+  }
+  get imageUrl(): string | null {
+    return this.data.imageUrl ?? null;
   }
   get status(): CampaignStatus {
     return this.data.status;

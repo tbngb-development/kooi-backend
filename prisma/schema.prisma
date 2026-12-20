@@ -218,6 +218,7 @@ model Campaign {
   id                 String         @id @default(uuid())
   name               String
   description        String?
+  imageUrl           String?
   status             CampaignStatus @default(DRAFT)
   tenantId           String
   assistantId        String?

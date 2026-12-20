@@ -226,6 +226,7 @@ export class PrismaCampaignRepository implements CampaignRepository {
         id: c.id,
         name: c.name,
         description: c.description,
+        imageUrl: c.imageUrl ?? null,
         status: c.status as CampaignStatus,
         provider: c.provider ?? "BOLNA",
         sarvamCampaignId: c.sarvamCampaignId,
@@ -507,6 +508,7 @@ export class PrismaCampaignRepository implements CampaignRepository {
         ...(data.id ? { id: data.id } : {}),
         name: data.name,
         description: data.description,
+        imageUrl: data.imageUrl ?? null,
         tenantId,
         assistantId: data.assistantId ?? null,
         sarvamAgentId: data.sarvamAgentId ?? null,
@@ -1669,6 +1671,7 @@ export class PrismaCampaignRepository implements CampaignRepository {
       id: string;
       name: string;
       description: string | null;
+      imageUrl?: string | null;
       status: string;
       tenantId: string;
       assistantId?: string | null;
@@ -1699,6 +1702,7 @@ export class PrismaCampaignRepository implements CampaignRepository {
       id: campaign.id,
       name: campaign.name,
       description: campaign.description,
+      imageUrl: campaign.imageUrl ?? null,
       status: campaign.status as CampaignStatus,
       tenantId: campaign.tenantId,
       assistantId: campaign.assistantId ?? null,

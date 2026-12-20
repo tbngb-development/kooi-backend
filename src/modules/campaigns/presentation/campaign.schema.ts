@@ -114,6 +114,17 @@ export const MAX_CAMPAIGN_DURATION_DAYS = 90;
 export const MAX_CAMPAIGN_DURATION_MS =
   MAX_CAMPAIGN_DURATION_DAYS * 24 * 60 * 60 * 1000;
 
+const parseJsonIfString = (value: unknown): unknown => {
+  if (typeof value !== "string") return value;
+  const trimmed = value.trim();
+  if (!trimmed) return undefined;
+  try {
+    return JSON.parse(trimmed);
+  } catch {
+    return value; // Let Zod report a validation error for invalid JSON
+  }
+};
+
 export const createCampaignSchema = z
   .object({
     name: z.string().min(1, "Campaign name is required").max(200),
@@ -128,9 +139,18 @@ export const createCampaignSchema = z
       .string()
       .datetime({ message: "Invalid end timestamp format" })
       .optional(),
-    allowedSchedule: allowedScheduleSchema.optional(),
-    variables: z.record(z.string(), z.string()).optional(),
-    defaultRetryConfig: campaignRetryConfigSchema.optional(),
+    allowedSchedule: z.preprocess(
+      parseJsonIfString,
+      allowedScheduleSchema.optional(),
+    ),
+    variables: z.preprocess(
+      parseJsonIfString,
+      z.record(z.string(), z.string()).optional(),
+    ),
+    defaultRetryConfig: z.preprocess(
+      parseJsonIfString,
+      campaignRetryConfigSchema.optional(),
+    ),
   })
   .superRefine((data, ctx) => {
     if (data.sarvamAgentId) {

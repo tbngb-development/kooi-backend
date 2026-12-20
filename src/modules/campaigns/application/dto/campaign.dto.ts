@@ -3,6 +3,13 @@
 import { type CampaignListItem } from "../interfaces/campaign-repository.interface";
 import type { CallingWindowTiming } from "../../../../shared/utils/calling-window";
 
+export interface CampaignImageFile {
+  buffer: Buffer;
+  originalName: string;
+  mimeType: string;
+  size: number;
+}
+
 export interface CreateCampaignInput {
   name: string;
   description?: string;
