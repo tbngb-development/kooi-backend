@@ -1,5 +1,17 @@
 import { type CallStatus, type CallType, type CallSource, type VoiceProvider } from "@prisma/client";
 
+export interface CallGoalResultItem {
+  id: string;
+  campaignGoalId: string;
+  attemptId: string;
+  createdAt: Date;
+  campaignGoal: {
+    displayName: string;
+    outputVariableName: string;
+    expectedValue: string;
+  };
+}
+
 export interface CallEntityData {
   id: string;
   provider?: VoiceProvider | null;
@@ -40,6 +52,7 @@ export interface CallEntityData {
   deletedAt: Date | null;
   goalPassed?: boolean;
   goalResultCount?: number;
+  goalResults?: CallGoalResultItem[];
 }
 
 export class CallEntity {

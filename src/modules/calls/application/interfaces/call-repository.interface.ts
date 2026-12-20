@@ -1,5 +1,5 @@
 import type { VoiceProvider } from "@prisma/client";
-import { type CallEntityData } from "../../domain/entities/call.entity";
+import { type CallEntityData, type CallGoalResultItem } from "../../domain/entities/call.entity";
 import type {
   AvailableFiltersResponse,
   DynamicFilterMap,
@@ -114,17 +114,7 @@ export interface DetailedCallResult extends CallEntityData {
     extractionResult: string | null;
     outputVariables?: unknown;
   } | null;
-  goalResults?: Array<{
-    id: string;
-    campaignGoalId: string;
-    attemptId: string;
-    createdAt: Date;
-    campaignGoal: {
-      displayName: string;
-      outputVariableName: string;
-      expectedValue: string;
-    };
-  }>;
+  goalResults?: CallGoalResultItem[];
 }
 
 export interface CallTranscriptResult {
