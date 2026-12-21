@@ -149,6 +149,7 @@ describe("Provider-Aware Call Listing - Agent Resolution & Repository", () => {
           extractionOverview: [],
           extractionInsights: [],
           _count: { goalResults: 0 },
+          goalResults: [],
         },
         {
           id: "call-2",
@@ -169,6 +170,7 @@ describe("Provider-Aware Call Listing - Agent Resolution & Repository", () => {
           extractionOverview: [],
           extractionInsights: [],
           _count: { goalResults: 0 },
+          goalResults: [],
         },
       ];
 
@@ -183,6 +185,74 @@ describe("Provider-Aware Call Listing - Agent Resolution & Repository", () => {
       // Deprecated fields should not be present
       expect((result.calls[0] as any).assistant).toBeUndefined();
       expect((result.calls[0] as any).sarvamAgent).toBeUndefined();
+    });
+
+    it("includes goalResults with campaignGoal display names in list response", async () => {
+      const mockGoalResults = [
+        {
+          id: "gr-1",
+          campaignGoalId: "cg-1",
+          attemptId: "att-1",
+          createdAt: new Date("2026-01-01T10:00:00.000Z"),
+          campaignGoal: {
+            displayName: "Site visit booked",
+            outputVariableName: "site_visit_booked",
+            expectedValue: "true",
+          },
+        },
+        {
+          id: "gr-2",
+          campaignGoalId: "cg-2",
+          attemptId: "att-1",
+          createdAt: new Date("2026-01-01T10:00:01.000Z"),
+          campaignGoal: {
+            displayName: "Qualified lead",
+            outputVariableName: "is_qualified",
+            expectedValue: "true",
+          },
+        },
+      ];
+
+      vi.mocked(prisma.call.findMany).mockResolvedValue([
+        {
+          id: "call-goals-1",
+          provider: "SARVAM",
+          sarvamAttemptId: "att-1",
+          tenantId,
+          campaignId: "camp-1",
+          assistantId: null,
+          sarvamAgentId: "sarvam-1",
+          leadId: "lead-1",
+          batchId: null,
+          status: "COMPLETED",
+          duration: 60,
+          goalPassed: true,
+          lead: { id: "lead-1", name: "Priya", phone: "+919999999999" },
+          campaign: { id: "camp-1", name: "Launch Campaign" },
+          assistant: null,
+          sarvamAgent: { id: "sarvam-1", name: "Sarvam Agent" },
+          extractionOverview: [],
+          extractionInsights: [],
+          _count: { goalResults: 2 },
+          goalResults: mockGoalResults,
+        },
+      ] as any);
+      vi.mocked(prisma.call.count).mockResolvedValue(1);
+
+      const result = await repo.list(tenantId, { campaignId: "camp-1" });
+
+      expect(prisma.call.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          include: expect.objectContaining({
+            goalResults: expect.objectContaining({
+              orderBy: { createdAt: "asc" },
+            }),
+          }),
+        }),
+      );
+      expect(result.calls[0].goalPassed).toBe(true);
+      expect(result.calls[0].goalResultCount).toBe(2);
+      expect(result.calls[0].goalResults).toEqual(mockGoalResults);
     });
 
     it("applies agentId filter correctly when provider is BOLNA", async () => {

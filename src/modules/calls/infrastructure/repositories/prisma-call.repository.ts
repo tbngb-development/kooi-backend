@@ -73,6 +73,22 @@ export class PrismaCallRepository implements CallRepository {
           _count: {
             select: { goalResults: true },
           },
+          goalResults: {
+            select: {
+              id: true,
+              campaignGoalId: true,
+              attemptId: true,
+              createdAt: true,
+              campaignGoal: {
+                select: {
+                  displayName: true,
+                  outputVariableName: true,
+                  expectedValue: true,
+                },
+              },
+            },
+            orderBy: { createdAt: "asc" },
+          },
           extractionOverview: {
             select: {
               dispositionSlug: true,
@@ -145,7 +161,8 @@ export class PrismaCallRepository implements CallRepository {
         isDeleted: c.isDeleted,
         deletedAt: c.deletedAt,
         goalPassed: c.goalPassed,
-        goalResultCount: (c as any)._count?.goalResults ?? 0,
+        goalResultCount: (c as any)._count?.goalResults ?? c.goalResults?.length ?? 0,
+        goalResults: c.goalResults ?? [],
         lead: c.lead,
         campaign: c.campaign ? { id: c.campaign.id, name: c.campaign.name } : null,
         agent: resolveCallAgent(c),
