@@ -35,6 +35,8 @@ import type {
 } from "../../shared/config/external/notifications/discordevents-publisher";
 import { noopDiscordEventsPublisher } from "../../shared/config/external/notifications/discordevents-publisher";
 import { CallingWindowService } from "./application/services/calling-window.service";
+import { CloudinaryStorageProvider } from "../../shared/config/external/storage/cloudinary.storage";
+import type { FileStorageProvider } from "../../shared/config/external/storage/file-storage.interface";
 
 export interface CampaignModuleDeps {
   logger: Logger;
@@ -42,6 +44,7 @@ export interface CampaignModuleDeps {
   sarvamCampaignClient?: ISarvamCampaignClient;
   sarvamEncryptionService?: ISarvamApiKeyEncryptionService;
   eventPublisher?: IDiscordEventsPublisher;
+  fileStorage?: FileStorageProvider;
 }
 
 export interface CampaignModule {
@@ -149,6 +152,8 @@ export function buildCampaignModule(deps?: CampaignModuleDeps): CampaignModule {
         )
       : undefined;
 
+  const fileStorage = deps?.fileStorage ?? new CloudinaryStorageProvider(log);
+
   const createCampaign = new CreateCampaignUseCase(
     campaignRepo,
     planRepo,
@@ -157,6 +162,7 @@ export function buildCampaignModule(deps?: CampaignModuleDeps): CampaignModule {
     deps?.sarvamEncryptionService,
     log,
     campaignNotifications,
+    fileStorage,
   );
 
   const getActiveSarvamCampaigns = new GetActiveSarvamCampaignsUseCase(

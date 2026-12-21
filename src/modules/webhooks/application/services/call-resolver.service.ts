@@ -6,6 +6,7 @@ import type {
 } from "../interfaces/webhook-repository.interface";
 import type { WebhookCallPayload } from "../dto/webhook.dto";
 import type { Logger } from "../../../../shared/logging/logger.interface";
+import { upsertContactForLead } from "../../../contacts/infrastructure/contact-sync.helper";
 
 export class CallResolverService {
   constructor(
@@ -124,10 +125,16 @@ export class CallResolverService {
             callSource,
             agentNumber,
           });
+          const contactId = await upsertContactForLead(prisma, {
+            tenantId: targetTenantId,
+            phone,
+            name: null,
+          });
           lead = await prisma.lead.create({
             data: {
               phone,
               tenantId: targetTenantId,
+              contactId,
               assistantId: assistant.id,
               type: callType,
               source: callSource,

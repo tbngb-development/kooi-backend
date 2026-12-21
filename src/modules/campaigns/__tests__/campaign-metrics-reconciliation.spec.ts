@@ -573,7 +573,7 @@ describe("Campaign & Batch Metrics Reconciliation Suite", () => {
 
       const detail = await batchRepo.findByIdWithDetail(tenantId, campaignId, batch1Id);
 
-      expect(detail).not.null;
+      expect(detail).not.toBeNull();
       // Unique lead metrics:
       expect(detail!.totalLeads).toBe(5);
       expect(detail!.completedLeads).toBe(5);

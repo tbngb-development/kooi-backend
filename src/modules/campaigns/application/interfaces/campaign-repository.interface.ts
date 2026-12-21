@@ -17,6 +17,7 @@ export interface CreateCampaignData {
   id?: string;
   name: string;
   description?: string;
+  imageUrl?: string | null;
   assistantId?: string;
   sarvamAgentId?: string;
   startTimestamp?: string | Date;
@@ -74,6 +75,7 @@ export interface CampaignListItem {
   id: string;
   name: string;
   description: string | null;
+  imageUrl: string | null;
   status: CampaignStatus;
   provider: VoiceProvider;
   sarvamCampaignId?: string | null;

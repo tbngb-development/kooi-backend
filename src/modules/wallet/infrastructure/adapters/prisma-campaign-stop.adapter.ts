@@ -223,9 +223,7 @@ export class PrismaCampaignStopAdapter implements ICampaignStopAdapter {
       (b): b is { id: string; bolnaBatchId: string } => Boolean(b.bolnaBatchId),
     );
 
-    let bolnaClient: Awaited<
-      ReturnType<IBolnaClientFactory["forTenant"]>
-    > | null = null;
+    let bolnaClient: Awaited<ReturnType<IBolnaClientFactory["forTenant"]>>;
 
     try {
       bolnaClient = await this.deps.bolnaClientFactory.forTenant(tenantId);

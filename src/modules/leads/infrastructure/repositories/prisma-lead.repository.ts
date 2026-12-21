@@ -1,5 +1,6 @@
 import type { CallStatus, LeadStatus, Prisma } from "@prisma/client";
 import prisma from "../../../../shared/config/database/prisma";
+import { upsertContactForLead } from "../../../contacts/infrastructure/contact-sync.helper";
 import type {
   LeadRepository,
   ListLeadsFilters,
@@ -73,6 +74,7 @@ export class PrismaLeadRepository implements LeadRepository {
         orderBy: { [orderField]: orderDir },
         include: {
           campaign: { select: { id: true, name: true } },
+          contact: { select: { doNotCall: true } },
         },
       }),
       prisma.lead.count({ where }),
@@ -88,7 +90,7 @@ export class PrismaLeadRepository implements LeadRepository {
         email: l.email,
         company: l.company,
         status: l.status as LeadStatus,
-        doNotCall: l.doNotCall,
+        doNotCall: l.contact?.doNotCall ?? false,
         stoppedReason: l.stoppedReason,
         tenantId: l.tenantId,
         campaignId: l.campaignId,
@@ -123,6 +125,12 @@ export class PrismaLeadRepository implements LeadRepository {
         tenantId,
       },
       include: {
+        contact: {
+          select: {
+            id: true,
+            doNotCall: true,
+          },
+        },
         campaign: {
           select: {
             id: true,
@@ -166,7 +174,7 @@ export class PrismaLeadRepository implements LeadRepository {
       email: lead.email,
       company: lead.company,
       status: lead.status as LeadStatus,
-      doNotCall: lead.doNotCall,
+      doNotCall: lead.contact?.doNotCall ?? false,
       stoppedReason: lead.stoppedReason,
       tenantId: lead.tenantId,
       campaignId: lead.campaignId,
@@ -208,34 +216,62 @@ export class PrismaLeadRepository implements LeadRepository {
   ): Promise<DetailedLeadResult> {
     const lead = await prisma.lead.findFirst({
       where: { id: leadId, tenantId },
-      select: { id: true, metadata: true },
+      select: {
+        id: true,
+        phone: true,
+        name: true,
+        contactId: true,
+        metadata: true,
+      },
     });
 
     if (!lead) {
       throw new Error("Lead not found");
     }
 
+    const now = new Date();
     const currentMeta = (lead.metadata as Record<string, unknown>) ?? {};
     const updatedMeta = {
       ...currentMeta,
       dncReason: data.reason,
-      dncSetAt: new Date().toISOString(),
+      dncSetAt: now.toISOString(),
       dncSetBy: data.adminUserId,
       dncAudit: {
         doNotCall: data.doNotCall,
         reason: data.reason,
-        setAt: new Date().toISOString(),
+        setAt: now.toISOString(),
         setBy: data.adminUserId,
       },
     };
 
-    await prisma.lead.update({
-      where: { id: leadId },
-      data: {
-        doNotCall: data.doNotCall,
-        metadata: updatedMeta,
-        ...(data.doNotCall && { stoppedReason: "MANUAL" }),
-      },
+    await prisma.$transaction(async (tx) => {
+      const contactId =
+        lead.contactId ??
+        (await upsertContactForLead(tx, {
+          tenantId,
+          phone: lead.phone,
+          name: lead.name,
+        }));
+
+      if (contactId) {
+        await tx.contact.update({
+          where: { id: contactId },
+          data: {
+            doNotCall: data.doNotCall,
+            dncReason: data.reason,
+            dncUpdatedAt: now,
+            dncUpdatedBy: data.adminUserId,
+          },
+        });
+      }
+
+      await tx.lead.update({
+        where: { id: leadId },
+        data: {
+          ...(contactId && !lead.contactId ? { contactId } : {}),
+          metadata: updatedMeta,
+        },
+      });
     });
 
     const updated = await this.findById(tenantId, leadId);
@@ -260,7 +296,9 @@ export class PrismaLeadRepository implements LeadRepository {
         prisma.lead.count({ where: { ...where, status: "CALLED" } }),
         prisma.lead.count({ where: { ...where, status: "FAILED" } }),
         prisma.lead.count({ where: { ...where, status: "NO_ANSWER" } }),
-        prisma.lead.count({ where: { ...where, doNotCall: true } }),
+        prisma.lead.count({
+          where: { ...where, contact: { doNotCall: true } },
+        }),
       ]);
 
     return {
@@ -296,16 +334,25 @@ export class PrismaLeadRepository implements LeadRepository {
     tenantId: string;
     assistantId: string;
   }): Promise<InboundLeadResult> {
-    return prisma.lead.create({
-      data: {
-        phone: data.phone,
+    return prisma.$transaction(async (tx) => {
+      const contactId = await upsertContactForLead(tx, {
         tenantId: data.tenantId,
-        assistantId: data.assistantId,
-        type: "INBOUND",
-        source: "INBOUND",
-        status: "CALLING",
-      },
-      select: { id: true, name: true },
+        phone: data.phone,
+        name: null,
+      });
+
+      return tx.lead.create({
+        data: {
+          phone: data.phone,
+          tenantId: data.tenantId,
+          contactId,
+          assistantId: data.assistantId,
+          type: "INBOUND",
+          source: "INBOUND",
+          status: "CALLING",
+        },
+        select: { id: true, name: true },
+      });
     });
   }
 
@@ -322,17 +369,26 @@ export class PrismaLeadRepository implements LeadRepository {
     tenantId: string;
     assistantId: string;
   }): Promise<{ id: string }> {
-    return prisma.lead.create({
-      data: {
+    return prisma.$transaction(async (tx) => {
+      const contactId = await upsertContactForLead(tx, {
+        tenantId: data.tenantId,
         phone: data.phone,
         name: data.name,
-        tenantId: data.tenantId,
-        assistantId: data.assistantId,
-        type: "OUTBOUND",
-        source: "QUICK_DIAL",
-        status: "PENDING",
-      },
-      select: { id: true },
+      });
+
+      return tx.lead.create({
+        data: {
+          phone: data.phone,
+          name: data.name,
+          tenantId: data.tenantId,
+          contactId,
+          assistantId: data.assistantId,
+          type: "OUTBOUND",
+          source: "QUICK_DIAL",
+          status: "PENDING",
+        },
+        select: { id: true },
+      });
     });
   }
 

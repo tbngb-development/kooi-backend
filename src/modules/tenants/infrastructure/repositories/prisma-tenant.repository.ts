@@ -306,7 +306,11 @@ export class PrismaTenantRepository implements TenantRepository {
         where: { tenantId: id, status: "FAILED", isDeleted: false },
       }),
       prisma.lead.count({
-        where: { tenantId: id, doNotCall: true, isDeleted: false },
+        where: {
+          tenantId: id,
+          isDeleted: false,
+          contact: { doNotCall: true },
+        },
       }),
 
       // Assistants

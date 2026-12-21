@@ -62,11 +62,11 @@ export function mapBolnaStatusToCallStatus(status?: string | null): CallStatus {
     case "failed":
     case "error":
     case "balance-low":
-    // A disconnect is an interrupted call, never a completed/billable one.
     case "call-disconnected":
     case "disconnected":
     case "call-dropped":
     case "dropped":
+      // A disconnect is an interrupted call, never a completed/billable one.
       return "FAILED";
     case "stopped":
     case "canceled":

@@ -10,6 +10,8 @@ import { buildTenantCampaignRoutes } from "../modules/campaigns/presentation/ten
 import { buildAdminCampaignRoutes } from "../modules/campaigns/presentation/admin-campaign.routes";
 import { buildTenantLeadRoutes } from "../modules/leads/presentation/tenant-lead.routes";
 import { buildAdminLeadRoutes } from "../modules/leads/presentation/admin-lead.routes";
+import { buildTenantContactsRoutes } from "../modules/contacts/presentation/tenant-contacts.routes";
+import { buildAdminContactsRoutes } from "../modules/contacts/presentation/admin-contacts.routes";
 import { buildTenantCallRoutes } from "../modules/calls/presentation/tenant-call.routes";
 import { buildTenantOutboundCallRoutes } from "../modules/calls/presentation/tenant-outbound-call.routes";
 import { buildAdminCallRoutes } from "../modules/calls/presentation/admin-call.routes";
@@ -98,6 +100,14 @@ export function buildRoutes(c: AppContainer): Router {
       c.authenticate,
       c.authorize,
       c.enforceTenantVerification,
+    ),
+  );
+  router.use(
+    "/v1/contacts",
+    buildTenantContactsRoutes(
+      c.contacts.tenantController,
+      c.authenticate,
+      c.authorize,
     ),
   );
   router.use(
@@ -298,6 +308,14 @@ export function buildRoutes(c: AppContainer): Router {
     "/v1/admin/batches",
     buildAdminBatchRoutes(
       c.batches.adminController,
+      c.authenticate,
+      c.authorize,
+    ),
+  );
+  router.use(
+    "/v1/admin/contacts",
+    buildAdminContactsRoutes(
+      c.contacts.adminController,
       c.authenticate,
       c.authorize,
     ),

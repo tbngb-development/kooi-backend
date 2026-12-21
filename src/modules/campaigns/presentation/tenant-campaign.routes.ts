@@ -18,6 +18,7 @@ import { buildTenantBatchRoutes } from "../../batches/presentation/tenant-batch.
 import {
   leadsUploadMemory,
   documentUpload,
+  optionalCampaignImageUpload,
 } from "../../../shared/middleware/upload";
 import { parseManualLeadsSchema } from "./campaign.schema";
 
@@ -47,6 +48,7 @@ export function buildTenantCampaignRoutes(
   router.post(
     "/",
     authorize.tenantRoles("OWNER", "ADMIN", "USER"),
+    optionalCampaignImageUpload,
     validate(createCampaignSchema),
     controller.create,
   );

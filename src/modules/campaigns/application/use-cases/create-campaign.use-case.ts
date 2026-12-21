@@ -10,11 +10,16 @@ import type {
   CreateSarvamCampaignPayload,
 } from "../../infrastructure/clients/sarvam-campaign.client";
 import type { ISarvamApiKeyEncryptionService } from "../../../sarvam-api-keys/application/interfaces/sarvam-api-key-encryption.interface";
-import type { CreateCampaignInput } from "../dto/campaign.dto";
+import type {
+  CampaignImageFile,
+  CreateCampaignInput,
+} from "../dto/campaign.dto";
 import type { CampaignEntityData } from "../../domain/entities/campaign.entity";
+import type { FileStorageProvider } from "../../../../shared/config/external/storage/file-storage.interface";
 import {
   CampaignAssistantNotFoundError,
   CampaignAssistantRequiredError,
+  CampaignImageUploadFailedError,
   CampaignSarvamAgentNotFoundError,
   CampaignSarvamAgentRequiredError,
   CampaignScheduleRequiredError,
@@ -44,9 +49,14 @@ export class CreateCampaignUseCase {
     private readonly sarvamEncryptionService?: ISarvamApiKeyEncryptionService,
     private readonly logger?: Logger,
     private readonly notifications?: CampaignNotifications,
+    private readonly fileStorage?: FileStorageProvider,
   ) {}
 
-  async execute(tenantId: string, input: CreateCampaignInput) {
+  async execute(
+    tenantId: string,
+    input: CreateCampaignInput,
+    imageFile?: CampaignImageFile,
+  ) {
     // ── 0. Workspace Migration Freeze Guard ─────────────────────
     await assertTenantNotFrozen(tenantId);
 
@@ -101,6 +111,7 @@ export class CreateCampaignUseCase {
         input,
         selectedProvider,
         finalBolnaRetryConfig,
+        imageFile,
       );
     } else if (selectedProvider === "SARVAM") {
       campaign = await this.createSarvamCampaign(
@@ -108,6 +119,7 @@ export class CreateCampaignUseCase {
         input,
         selectedProvider,
         retryAllowed,
+        imageFile,
       );
     } else {
       throw new Error(`Unsupported voice provider: ${selectedProvider}`);
@@ -132,12 +144,50 @@ export class CreateCampaignUseCase {
     }
   }
 
+  private async uploadReferenceImage(
+    tenantId: string,
+    imageFile?: CampaignImageFile,
+  ): Promise<string | null> {
+    if (!imageFile) return null;
+    if (!this.fileStorage) {
+      this.logger?.error("File storage is not configured for campaign images", {
+        action: "campaign.create.image_storage_missing",
+        tenantId,
+      });
+      throw new CampaignImageUploadFailedError();
+    }
+
+    const safeFileName =
+      imageFile.originalName
+        .replace(/\s+/g, "_")
+        .replace(/[^a-zA-Z0-9._-]/g, "") || "campaign-image";
+    const folder = `kooi/${tenantId}/campaigns/reference-images`;
+
+    try {
+      return await this.fileStorage.uploadBuffer(
+        imageFile.buffer,
+        safeFileName,
+        folder,
+        { resourceType: "image" },
+      );
+    } catch (err) {
+      this.logger?.error("Campaign reference image upload failed", err, {
+        action: "campaign.create.image_upload_failed",
+        tenantId,
+        fileName: safeFileName,
+        size: imageFile.size,
+      });
+      throw new CampaignImageUploadFailedError();
+    }
+  }
+
   // ── Bolna Creation Flow (Preserved exactly as-is) ─────────────
   private async createBolnaCampaign(
     tenantId: string,
     input: CreateCampaignInput,
     selectedProvider: VoiceProvider,
     finalRetryConfig?: Record<string, unknown>,
+    imageFile?: CampaignImageFile,
   ) {
     if (!input.assistantId) {
       throw new CampaignAssistantRequiredError();
@@ -160,9 +210,12 @@ export class CreateCampaignUseCase {
       throw new MissingRequiredVariablesError(missing);
     }
 
+    const imageUrl = await this.uploadReferenceImage(tenantId, imageFile);
+
     const campaign = await this.campaignRepo.create(tenantId, {
       name: input.name,
       description: input.description,
+      imageUrl,
       assistantId: input.assistantId,
       provider: selectedProvider,
       variables: cleaned,
@@ -186,6 +239,7 @@ export class CreateCampaignUseCase {
     input: CreateCampaignInput,
     selectedProvider: VoiceProvider,
     planAllowsRetry: boolean,
+    imageFile?: CampaignImageFile,
   ) {
     if (!input.sarvamAgentId) {
       throw new CampaignSarvamAgentRequiredError();
@@ -360,6 +414,9 @@ export class CreateCampaignUseCase {
       },
     };
 
+    // Upload optional reference image before external Sarvam creation (fail-fast)
+    const imageUrl = await this.uploadReferenceImage(tenantId, imageFile);
+
     // 2. Dispatch external creation to Sarvam API FIRST
     let sarvamRes;
     try {
@@ -410,6 +467,7 @@ export class CreateCampaignUseCase {
         id: localCampaignId,
         name: input.name,
         description: input.description,
+        imageUrl,
         status: "DRAFT",
         provider: selectedProvider,
         sarvamAgentId: input.sarvamAgentId,

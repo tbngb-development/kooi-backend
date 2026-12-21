@@ -242,3 +242,13 @@ export class CampaignRetryConfigImmutableAfterStartError extends AppError {
     );
   }
 }
+
+export class CampaignImageUploadFailedError extends AppError {
+  constructor() {
+    super(
+      HttpStatus.BAD_GATEWAY,
+      "Failed to upload campaign reference image. Please try again.",
+      "CAMPAIGN_IMAGE_UPLOAD_FAILED",
+    );
+  }
+}
