@@ -142,7 +142,7 @@ describe("Provider-Aware Call Listing - Agent Resolution & Repository", () => {
           batchId: null,
           status: "COMPLETED",
           duration: 30,
-          lead: { id: "lead-1", name: "Alice", phone: "+911111111111" },
+          lead: { id: "lead-1", name: "Alice", phone: "+911111111111", contactId: "contact-1" },
           campaign: null,
           assistant: { id: "asst-1", name: "Bolna Agent" },
           sarvamAgent: null,
@@ -163,7 +163,7 @@ describe("Provider-Aware Call Listing - Agent Resolution & Repository", () => {
           batchId: null,
           status: "COMPLETED",
           duration: 50,
-          lead: { id: "lead-2", name: "Bob", phone: "+912222222222" },
+          lead: { id: "lead-2", name: "Bob", phone: "+912222222222", contactId: null },
           campaign: null,
           assistant: null,
           sarvamAgent: { id: "sarvam-2", name: "Sarvam Voice" },
@@ -179,7 +179,18 @@ describe("Provider-Aware Call Listing - Agent Resolution & Repository", () => {
 
       const result = await repo.list(tenantId, {});
 
+      expect(prisma.call.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          include: expect.objectContaining({
+            lead: {
+              select: { id: true, name: true, phone: true, contactId: true },
+            },
+          }),
+        }),
+      );
       expect(result.calls).toHaveLength(2);
+      expect(result.calls[0].lead?.contactId).toBe("contact-1");
+      expect(result.calls[1].lead?.contactId).toBeNull();
       expect(result.calls[0].agent).toEqual({ id: "asst-1", name: "Bolna Agent" });
       expect(result.calls[1].agent).toEqual({ id: "sarvam-2", name: "Sarvam Voice" });
       // Deprecated fields should not be present
@@ -227,7 +238,7 @@ describe("Provider-Aware Call Listing - Agent Resolution & Repository", () => {
           status: "COMPLETED",
           duration: 60,
           goalPassed: true,
-          lead: { id: "lead-1", name: "Priya", phone: "+919999999999" },
+          lead: { id: "lead-1", name: "Priya", phone: "+919999999999", contactId: "contact-1" },
           campaign: { id: "camp-1", name: "Launch Campaign" },
           assistant: null,
           sarvamAgent: { id: "sarvam-1", name: "Sarvam Agent" },
