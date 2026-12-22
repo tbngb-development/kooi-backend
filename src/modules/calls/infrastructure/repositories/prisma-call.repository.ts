@@ -58,7 +58,7 @@ export class PrismaCallRepository implements CallRepository {
       prisma.call.findMany({
         where,
         include: {
-          lead: { select: { id: true, name: true, phone: true } },
+          lead: { select: { id: true, name: true, phone: true, contactId: true } },
           campaign: {
             select: {
               id: true,
