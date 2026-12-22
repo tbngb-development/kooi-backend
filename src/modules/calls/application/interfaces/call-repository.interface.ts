@@ -47,6 +47,7 @@ export interface PaginatedCallsResult {
         id: string;
         name: string | null;
         phone: string;
+        contactId: string | null;
       } | null;
       campaign: {
         id: string;
