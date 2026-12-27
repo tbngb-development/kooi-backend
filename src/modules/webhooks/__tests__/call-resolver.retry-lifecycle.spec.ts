@@ -83,6 +83,9 @@ describe("CallResolverService — Bolna retry lifecycle", () => {
         })),
       updateLeadStatus: vi.fn().mockResolvedValue(undefined),
       updateCallTerminalState: vi.fn().mockResolvedValue(undefined),
+      completeCallAndMaybeQueueReview: vi
+        .fn()
+        .mockResolvedValue({ queuedForReview: false }),
     } as unknown as WebhookRepository;
 
     resolver = new CallResolverService(repo, logger);

@@ -2,8 +2,8 @@ import { Router } from "express";
 import type { TenantUserController } from "./tenant-user.controller";
 import type { AuthenticateMiddleware } from "../../../shared/middleware/authenticate";
 import type { AuthorizeMiddleware } from "../../../shared/middleware/authorize";
-import { validate } from "../../../shared/middleware/validate";
-import { updateUserSchema } from "./user.schema";
+import { validate, validateQuery } from "../../../shared/middleware/validate";
+import { listUsersQuerySchema, updateUserSchema } from "./user.schema";
 
 export function buildTenantUserRoutes(
   controller: TenantUserController,
@@ -15,7 +15,7 @@ export function buildTenantUserRoutes(
   router.use(authenticate.tenant());
   router.use(authorize.tenantRoles("OWNER", "ADMIN"));
 
-  router.get("/", controller.list);
+  router.get("/", validateQuery(listUsersQuerySchema), controller.list);
   router.patch("/:id", validate(updateUserSchema), controller.updateHandler);
   router.delete("/:id", controller.deleteHandler);
 

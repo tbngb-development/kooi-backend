@@ -1,5 +1,5 @@
 import prisma from "../../../../shared/config/database/prisma";
-import type { Prisma, PrismaClient, CallStatus, LeadStatus, BatchStatus, CampaignStatus, LeadStopReason } from "@prisma/client";
+import type { Prisma, PrismaClient, CallStatus, LeadStatus, BatchStatus, CampaignStatus, LeadStopReason, ReviewStatus } from "@prisma/client";
 import type {
   ISarvamWebhookRepository,
   AggregateCallCandidate,
@@ -39,6 +39,7 @@ const aggregateCallSelect = {
   appliedIncrementSec: true,
   chargedAmount: true,
   goalPassed: true,
+  reviewStatus: true,
 };
 
 type DbCallRow = {
@@ -70,6 +71,7 @@ type DbCallRow = {
   appliedIncrementSec: number | null;
   chargedAmount: number | null;
   goalPassed: boolean;
+  reviewStatus: ReviewStatus | null;
 };
 
 export class PrismaSarvamWebhookRepository implements ISarvamWebhookRepository {
@@ -144,6 +146,7 @@ export class PrismaSarvamWebhookRepository implements ISarvamWebhookRepository {
         appliedIncrementSec: data.appliedIncrementSec ?? null,
         chargedAmount: data.chargedAmount ?? null,
         goalPassed: data.goalPassed ?? false,
+        reviewStatus: data.reviewStatus ?? null,
       },
       select: aggregateCallSelect,
     });
@@ -189,6 +192,24 @@ export class PrismaSarvamWebhookRepository implements ISarvamWebhookRepository {
         ...(data.goalPassed !== undefined ? { goalPassed: data.goalPassed } : {}),
       },
     });
+  }
+
+  async markCallPendingReviewIfUnset(
+    tenantId: string,
+    callId: string,
+  ): Promise<boolean> {
+    const result = await this.client.call.updateMany({
+      where: {
+        id: callId,
+        tenantId,
+        isDeleted: false,
+        reviewStatus: null,
+      },
+      data: {
+        reviewStatus: "PENDING",
+      },
+    });
+    return result.count > 0;
   }
 
   async updateLeadStatus(leadId: string, status: LeadStatus): Promise<void> {
@@ -490,6 +511,7 @@ export class PrismaSarvamWebhookRepository implements ISarvamWebhookRepository {
       appliedIncrementSec: row.appliedIncrementSec,
       chargedAmount: row.chargedAmount,
       goalPassed: row.goalPassed,
+      reviewStatus: row.reviewStatus,
     };
   }
 }

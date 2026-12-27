@@ -58,6 +58,7 @@ model Tenant {
   sarvamAgentOverrides SarvamAgentTenantOverride[]
   sarvamConnectionBillings SarvamTelephonyConnectionBilling[]
   walletIncidentState WalletIncidentState?
+  callReviewEvents CallReviewEvent[]
 
   @@index([email])
 }
@@ -86,6 +87,11 @@ model User {
   platformAdmin        PlatformAdmin?
   refreshTokens        RefreshToken[]
   createdTenantApiKeys TenantApiKey[]
+  assignedCalls          Call[]            @relation("CallAssignedTo")
+  assignedByCalls        Call[]            @relation("CallAssignedBy")
+  reviewedCalls          Call[]            @relation("CallReviewedBy")
+  reviewEventsAsActor    CallReviewEvent[] @relation("CallReviewEventActor")
+  reviewEventsAsAssignee CallReviewEvent[] @relation("CallReviewEventAssignee")
 }
 
 model TenantUser {
@@ -466,6 +472,15 @@ model Call {
   isDeleted   Boolean   @default(false)
   deletedAt   DateTime?
 
+  reviewStatus   ReviewStatus?
+  assignedToId   String?
+  assignedById   String?
+  assignedAt     DateTime?
+  reviewedById   String?
+  reviewedAt     DateTime?
+  reviewOutcomes ReviewOutcome[] @default([])
+  reviewNotes    String?
+
   callAnalysis       CallAnalysis?
   classifierResult   ClassifierCallResult?
   extractionOverview CallExtractionOverview[]
@@ -473,6 +488,7 @@ model Call {
   callMetrics        CallMetric[]
   goalPassed         Boolean                  @default(false)
   goalResults        CallGoalResult[]
+  reviewEvents       CallReviewEvent[]
 
   tenant      Tenant       @relation(fields: [tenantId], references: [id])
   campaign    Campaign?    @relation(fields: [campaignId], references: [id])
@@ -481,6 +497,9 @@ model Call {
   assistant   Assistant?   @relation(fields: [assistantId], references: [id])
   sarvamAgent SarvamAgent? @relation(fields: [sarvamAgentId], references: [id])
   planVersion PlanVersion? @relation(fields: [planVersionId], references: [id])
+  assignedTo  User?        @relation("CallAssignedTo", fields: [assignedToId], references: [id], onDelete: Restrict)
+  assignedBy  User?        @relation("CallAssignedBy", fields: [assignedById], references: [id], onDelete: Restrict)
+  reviewedBy  User?        @relation("CallReviewedBy", fields: [reviewedById], references: [id], onDelete: Restrict)
 
 
   @@index([tenantId, isDeleted])
@@ -499,6 +518,61 @@ model Call {
   @@index([sarvamInteractionId])
   @@index([sarvamUserIdentifier])
   @@index([provider])
+  @@index([tenantId, reviewStatus, assignedToId])
+  @@index([tenantId, campaignId, isDeleted, reviewStatus, assignedToId])
+}
+
+enum ReviewStatus {
+  PENDING
+  ASSIGNED
+  REVIEWED
+  RE_REVIEW
+}
+
+enum ReviewOutcome {
+  GOOD_CALL
+  QUALIFIED_LEAD
+  FOLLOW_UP_REQUIRED
+  INVALID_LEAD
+  AGENT_ISSUE
+  COMPLIANCE_ISSUE
+}
+
+enum ReviewEventType {
+  ADDED_TO_QUEUE
+  ASSIGNED
+  REASSIGNED
+  UNASSIGNED
+  REVIEWED
+  RE_REVIEW_REQUESTED
+}
+
+enum ReviewEventSource {
+  SINGLE
+  BULK
+  SYSTEM
+}
+
+model CallReviewEvent {
+  id           String            @id @default(uuid())
+  tenantId     String
+  callId       String
+  type         ReviewEventType
+  actorId      String?
+  fromStatus   ReviewStatus?
+  toStatus     ReviewStatus?
+  assignedToId String?
+  outcomes     ReviewOutcome[]   @default([])
+  notes        String?
+  source       ReviewEventSource @default(SINGLE)
+  createdAt    DateTime          @default(now())
+
+  tenant     Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  call       Call   @relation(fields: [callId], references: [id], onDelete: Cascade)
+  actor      User?  @relation("CallReviewEventActor", fields: [actorId], references: [id], onDelete: Restrict)
+  assignedTo User?  @relation("CallReviewEventAssignee", fields: [assignedToId], references: [id], onDelete: Restrict)
+
+  @@index([tenantId, callId, createdAt])
 }
 
 enum CallType {

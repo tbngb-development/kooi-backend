@@ -20,6 +20,7 @@ import type {
   RetryConfig,
 } from "../../../../shared/types/bolna.types";
 import { activeCampaignGuard } from "../../../campaigns/infrastructure/queries/campaign-lifecycle-guard";
+import { isBolnaFirstTimeReviewEligible } from "../../../calls/domain/rules/call-review.rules";
 
 const callSelectFields = {
   id: true,
@@ -43,6 +44,7 @@ const callSelectFields = {
   transcript: true,
   summary: true,
   callHistory: true,
+  endedAt: true,
   updatedAt: true,
   batch: {
     select: {
@@ -80,6 +82,7 @@ export class PrismaWebhookRepository implements WebhookRepository {
     transcript: string | null;
     summary: string | null;
     callHistory: unknown;
+    endedAt?: Date | null;
     updatedAt: Date;
     batch?: {
       retryConfig: unknown;
@@ -248,6 +251,96 @@ export class PrismaWebhookRepository implements WebhookRepository {
         }),
         endedAt: data.endedAt,
       },
+    });
+  }
+
+  async completeCallAndMaybeQueueReview(
+    tenantId: string,
+    callId: string,
+    data: {
+      status: CallStatus;
+      agentNumber?: string | null;
+      summary?: string | null;
+      transcript?: string | null;
+      transcriptMessages?: unknown | null;
+      duration?: number | null;
+      recording?: string | null;
+      cost?: number | null;
+      extracted_data?: Record<string, any> | null;
+      callHistory?: unknown[] | null;
+      endedAt?: Date;
+    },
+  ): Promise<{ queuedForReview: boolean }> {
+    return prisma.$transaction(async (tx) => {
+      const locked = await tx.$queryRaw<
+        Array<{
+          status: CallStatus;
+          duration: number | null;
+          source: CallSource;
+          campaignId: string | null;
+          reviewStatus: "PENDING" | "ASSIGNED" | "REVIEWED" | "RE_REVIEW" | null;
+          endedAt: Date | null;
+        }>
+      >`
+        SELECT status, duration, source, "campaignId", "reviewStatus", "endedAt"
+        FROM "Call"
+        WHERE id = ${callId}
+          AND "tenantId" = ${tenantId}
+          AND "isDeleted" = false
+        FOR UPDATE
+      `;
+
+      const prev = locked[0];
+      if (!prev) {
+        return { queuedForReview: false };
+      }
+
+      const effectiveDuration = data.duration ?? prev.duration;
+      const shouldQueueReview = isBolnaFirstTimeReviewEligible({
+        source: prev.source,
+        campaignId: prev.campaignId,
+        prevStatus: prev.status,
+        prevDuration: prev.duration,
+        prevReviewStatus: prev.reviewStatus,
+        nextStatus: data.status,
+        nextDuration: effectiveDuration,
+      });
+
+      await tx.call.update({
+        where: { id: callId },
+        data: {
+          status: data.status as CallStatus,
+          ...(data.agentNumber ? { agentNumber: data.agentNumber } : {}),
+          summary: data.summary,
+          transcript: data.transcript,
+          transcriptMessages: data.transcriptMessages as any,
+          duration: effectiveDuration,
+          recording: data.recording,
+          cost: data.cost,
+          extractionResult: data.extracted_data as any,
+          ...(data.callHistory !== undefined && {
+            callHistory: data.callHistory as any,
+          }),
+          endedAt: prev.endedAt ?? data.endedAt ?? new Date(),
+        },
+      });
+
+      if (shouldQueueReview) {
+        const queued = await tx.call.updateMany({
+          where: {
+            id: callId,
+            tenantId,
+            isDeleted: false,
+            reviewStatus: null,
+          },
+          data: {
+            reviewStatus: "PENDING",
+          },
+        });
+        return { queuedForReview: queued.count > 0 };
+      }
+
+      return { queuedForReview: false };
     });
   }
 

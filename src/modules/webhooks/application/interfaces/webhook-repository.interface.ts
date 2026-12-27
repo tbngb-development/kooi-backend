@@ -32,6 +32,7 @@ export interface ResolvedCallContext {
   transcript: string | null;
   summary: string | null;
   callHistory: CallHistoryItem[];
+  endedAt?: Date | null;
   updatedAt: Date;
   retryConfig?: RetryConfig | null;
   campaignDefaultRetryConfig?: RetryConfig | null;
@@ -130,6 +131,29 @@ export interface WebhookRepository {
       endedAt?: Date;
     },
   ): Promise<void>;
+
+  /**
+   * Atomically locks the call row, reads its previous state, persists terminal
+   * state (preserving positive duration/endedAt on replays), and transitions
+   * reviewStatus null -> PENDING only on first-time eligibility.
+   */
+  completeCallAndMaybeQueueReview(
+    tenantId: string,
+    callId: string,
+    data: {
+      status: CallStatus;
+      agentNumber?: string | null;
+      summary?: string | null;
+      transcript?: string | null;
+      transcriptMessages?: unknown | null;
+      duration?: number | null;
+      recording?: string | null;
+      cost?: number | null;
+      extracted_data?: Record<string, any> | null;
+      callHistory?: unknown[] | null;
+      endedAt?: Date;
+    },
+  ): Promise<{ queuedForReview: boolean }>;
 
   updateLeadStatus(
     leadId: string,

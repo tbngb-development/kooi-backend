@@ -1,4 +1,4 @@
-import type { BatchStatus, CampaignStatus, CallStatus, LeadStatus, LeadStopReason, VoiceProvider } from "@prisma/client";
+import type { BatchStatus, CampaignStatus, CallStatus, LeadStatus, LeadStopReason, ReviewStatus, VoiceProvider } from "@prisma/client";
 import type { RecordingRetrievalStatus } from "../../../calls/domain/errors/sarvam-recording.errors";
 
 export interface AggregateCallCandidate {
@@ -30,6 +30,7 @@ export interface AggregateCallCandidate {
   appliedIncrementSec?: number | null;
   chargedAmount?: number | null;
   goalPassed?: boolean;
+  reviewStatus?: ReviewStatus | null;
 }
 
 export interface SarvamAttemptHistoryEntry {
@@ -93,6 +94,7 @@ export interface CreateAggregateCallData {
   appliedIncrementSec?: number | null;
   chargedAmount?: number | null;
   goalPassed?: boolean;
+  reviewStatus?: ReviewStatus | null;
 }
 
 export interface UpdateAggregateCallData {
@@ -117,6 +119,7 @@ export interface UpdateAggregateCallData {
   appliedIncrementSec?: number | null;
   chargedAmount?: number | null;
   goalPassed?: boolean;
+  reviewStatus?: ReviewStatus | null;
 }
 
 export interface CampaignGoalSnapshot {
@@ -146,6 +149,15 @@ export interface ISarvamWebhookRepository {
     callId: string,
     data: UpdateAggregateCallData,
   ): Promise<void>;
+
+  /**
+   * Transitions reviewStatus from null -> PENDING only, leaving all other
+   * review fields untouched.
+   */
+  markCallPendingReviewIfUnset?(
+    tenantId: string,
+    callId: string,
+  ): Promise<boolean>;
 
   updateLeadStatus(leadId: string, status: LeadStatus): Promise<void>;
 

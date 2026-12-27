@@ -29,6 +29,11 @@ export interface ListCallsFilters {
   isDeleted?: boolean;
   goalId?: string;
   goalPassed?: boolean;
+  reviewStatus?: string;
+  assignedToId?: string;
+  reviewOutcome?: string;
+  includeUnassignedReReview?: boolean;
+  actorUserId?: string;
 }
 
 /** Slim call shape used by the contact-list CSV export. */

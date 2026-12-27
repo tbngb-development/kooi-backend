@@ -22,6 +22,7 @@ import type {
   DebitCallResult,
 } from "../../../wallet/application/use-cases/debit-wallet.use-case";
 import { getQueue } from "../../../../shared/config/external/queue/queue.factory";
+import { isSarvamFirstTimeReviewEligible } from "../../../calls/domain/rules/call-review.rules";
 
 export interface ProcessSarvamWebhookResult {
   status: "SUCCESS" | "IDEMPOTENT_IGNORED" | "CORRELATION_REJECTED";
@@ -211,6 +212,16 @@ export class ProcessSarvamWebhookUseCase {
           typeof p.duration === "number" ? Math.round(p.duration) : 0;
         const isBillable = isConnected && attemptDurationSec > 0;
 
+        const shouldQueueReview = isSarvamFirstTimeReviewEligible({
+          source: "CAMPAIGN",
+          campaignId: campaign.id,
+          prevStatus: existingCall?.status ?? null,
+          prevReviewStatus: existingCall?.reviewStatus ?? null,
+          existingHistory,
+          connectivityStatus: p.connectivity_status,
+          completionStatus: p.completion_status,
+        });
+
         // eslint-disable-next-line no-useless-assignment
         let finalCallId = existingCall?.id;
         let debitResult: DebitCallResult | null = null;
@@ -302,6 +313,10 @@ export class ProcessSarvamWebhookUseCase {
                 }
               : {}),
           });
+
+          if (shouldQueueReview && txRepo.markCallPendingReviewIfUnset) {
+            await txRepo.markCallPendingReviewIfUnset(tenantId, existingCall.id);
+          }
         } else {
           // Initial attempt for this Lead and Campaign
           const newCall = await txRepo.createAggregateCall({
@@ -324,6 +339,7 @@ export class ProcessSarvamWebhookUseCase {
             transcriptMessages: p.interaction_transcript ?? null,
             extractionResult:
               p.output_agent_variables ?? p.final_agent_variables ?? null,
+            reviewStatus: shouldQueueReview ? "PENDING" : null,
           });
 
           finalCallId = newCall.id;

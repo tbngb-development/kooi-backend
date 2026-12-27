@@ -1,7 +1,13 @@
 // modules/calls/infrastructure/repositories/prisma-call.repository.ts
 
 import prisma from "../../../../shared/config/database/prisma";
-import { type Prisma, type CallStatus, type VoiceProvider } from "@prisma/client";
+import {
+  type Prisma,
+  type CallStatus,
+  type ReviewOutcome,
+  type ReviewStatus,
+  type VoiceProvider,
+} from "@prisma/client";
 import type {
   CallRepository,
   ListCallsFilters,
@@ -70,6 +76,8 @@ export class PrismaCallRepository implements CallRepository {
           assistant: { select: { id: true, name: true } },
           sarvamAgent: { select: { id: true, name: true } },
           batch: { select: { id: true, name: true, fileName: true } },
+          assignedTo: { select: { id: true, name: true, email: true } },
+          reviewedBy: { select: { id: true, name: true, email: true } },
           _count: {
             select: { goalResults: true },
           },
@@ -163,6 +171,16 @@ export class PrismaCallRepository implements CallRepository {
         goalPassed: c.goalPassed,
         goalResultCount: (c as any)._count?.goalResults ?? c.goalResults?.length ?? 0,
         goalResults: c.goalResults ?? [],
+        reviewStatus: c.reviewStatus,
+        assignedToId: c.assignedToId,
+        assignedById: c.assignedById,
+        assignedAt: c.assignedAt,
+        reviewedById: c.reviewedById,
+        reviewedAt: c.reviewedAt,
+        reviewOutcomes: c.reviewOutcomes,
+        reviewNotes: c.reviewNotes,
+        assignedTo: c.assignedTo,
+        reviewedBy: c.reviewedBy,
         lead: c.lead,
         campaign: c.campaign ? { id: c.campaign.id, name: c.campaign.name } : null,
         agent: resolveCallAgent(c),
@@ -251,6 +269,76 @@ export class PrismaCallRepository implements CallRepository {
         .map((s) => s.trim() as CallStatus)
         .filter(Boolean);
       where.status = statuses.length > 1 ? { in: statuses } : statuses[0];
+    }
+
+    if (filters.reviewStatus) {
+      const normalized = filters.reviewStatus.trim().toUpperCase();
+      if (normalized === "NONE") {
+        where.reviewStatus = null;
+      } else {
+        const validReviewStatuses = new Set<string>([
+          "PENDING",
+          "ASSIGNED",
+          "REVIEWED",
+          "RE_REVIEW",
+        ]);
+        const reviewStatuses = normalized
+          .split(",")
+          .map((s) => s.trim())
+          .filter((s) => validReviewStatuses.has(s)) as ReviewStatus[];
+
+        if (reviewStatuses.length > 0) {
+          if (
+            filters.includeUnassignedReReview &&
+            reviewStatuses.includes("PENDING")
+          ) {
+            where.AND = [
+              ...(Array.isArray(where.AND) ? where.AND : []),
+              {
+                OR: [
+                  { reviewStatus: { in: reviewStatuses } },
+                  { reviewStatus: "RE_REVIEW", assignedToId: null },
+                ],
+              },
+            ];
+          } else {
+            where.reviewStatus =
+              reviewStatuses.length > 1
+                ? { in: reviewStatuses }
+                : reviewStatuses[0];
+          }
+        }
+      }
+    }
+
+    if (filters.assignedToId) {
+      if (filters.assignedToId === "unassigned") {
+        where.assignedToId = null;
+      } else if (filters.assignedToId === "me") {
+        if (filters.actorUserId) {
+          where.assignedToId = filters.actorUserId;
+        }
+      } else {
+        where.assignedToId = filters.assignedToId;
+      }
+    }
+
+    if (filters.reviewOutcome) {
+      const validOutcomes = new Set<string>([
+        "GOOD_CALL",
+        "QUALIFIED_LEAD",
+        "FOLLOW_UP_REQUIRED",
+        "INVALID_LEAD",
+        "AGENT_ISSUE",
+        "COMPLIANCE_ISSUE",
+      ]);
+      const outcomes = filters.reviewOutcome
+        .split(",")
+        .map((s) => s.trim().toUpperCase())
+        .filter((s) => validOutcomes.has(s)) as ReviewOutcome[];
+      if (outcomes.length > 0) {
+        where.reviewOutcomes = { hasSome: outcomes };
+      }
     }
 
     if (dateFrom || dateTo) {
@@ -537,6 +625,8 @@ export class PrismaCallRepository implements CallRepository {
             fileName: true,
           },
         },
+        assignedTo: { select: { id: true, name: true, email: true } },
+        reviewedBy: { select: { id: true, name: true, email: true } },
         callAnalysis: {
           select: {
             id: true,
@@ -602,6 +692,16 @@ export class PrismaCallRepository implements CallRepository {
       updatedAt: call.updatedAt,
       isDeleted: call.isDeleted,
       deletedAt: call.deletedAt,
+      reviewStatus: call.reviewStatus,
+      assignedToId: call.assignedToId,
+      assignedById: call.assignedById,
+      assignedAt: call.assignedAt,
+      reviewedById: call.reviewedById,
+      reviewedAt: call.reviewedAt,
+      reviewOutcomes: call.reviewOutcomes,
+      reviewNotes: call.reviewNotes,
+      assignedTo: call.assignedTo,
+      reviewedBy: call.reviewedBy,
       lead: call.lead,
       campaign: call.campaign
         ? {

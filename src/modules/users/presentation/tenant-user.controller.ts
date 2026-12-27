@@ -20,7 +20,13 @@ export class TenantUserController {
   ): Promise<void> => {
     try {
       const { tenantId } = (req as AuthRequest).user as TenantAuthContext;
-      const members = await this.listUsersUseCase.execute(tenantId);
+      const activeOnly = Boolean(
+        (req.query as { activeOnly?: boolean | string }).activeOnly === true ||
+          (req.query as { activeOnly?: boolean | string }).activeOnly === "true",
+      );
+      const members = await this.listUsersUseCase.execute(tenantId, {
+        activeOnly,
+      });
       sendSuccess(res, members);
     } catch (err) {
       next(err);

@@ -45,7 +45,8 @@ export class TenantCallController {
     next: NextFunction,
   ): Promise<void> => {
     try {
-      const { tenantId } = (req as AuthRequest).user as TenantAuthContext;
+      const { tenantId, userId } = (req as AuthRequest)
+        .user as TenantAuthContext;
       const query = req.query as unknown as ListCallsQuery;
 
       const data = await this.listCallsUseCase.execute({
@@ -77,6 +78,11 @@ export class TenantCallController {
             : query.goalPassed === "false"
               ? false
               : undefined,
+        reviewStatus: query.reviewStatus,
+        assignedToId: query.assignedToId,
+        reviewOutcome: query.reviewOutcome,
+        includeUnassignedReReview: query.includeUnassignedReReview,
+        actorUserId: userId,
       });
 
       sendSuccess(res, data);
