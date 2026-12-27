@@ -183,6 +183,7 @@ export function buildCallModule(deps: CallModuleDeps): CallModule {
       quickDialCall,
       stopCall,
       exportCalls,
+      deps.bolnaClientFactory,
     ),
     adminController: new AdminCallController(
       listCalls,
@@ -193,6 +194,7 @@ export function buildCallModule(deps: CallModuleDeps): CallModule {
       archiveCall,
       restoreCall,
       syncBolnaExecution,
+      deps.bolnaClientFactory,
       reEvaluateClassifier,
       fetchSarvamRecording,
     ),

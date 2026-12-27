@@ -52,6 +52,7 @@ export function buildTenantCallRoutes(
     controller.getAvailableFilters,
   );
   router.get("/:id/transcript", controller.getTranscriptHandler);
+  router.get("/:id/recording/stream", controller.streamRecording);
   router.get("/:id/recording/download", controller.downloadRecording);
 
   // Archive (Soft Delete) individual call

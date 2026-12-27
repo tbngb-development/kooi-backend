@@ -1,9 +1,8 @@
 // modules/calls/presentation/tenant-call.controller.ts
 
-import axios from "axios";
 import type { Request, Response, NextFunction } from "express";
 import type { AuthRequest, TenantAuthContext } from "../../../shared/types";
-import { AppError, NotFoundError } from "../../../shared/errors";
+import type { IBolnaClientFactory } from "../../../shared/config/external/bolna/bolna-client.factory";
 import type {
   ListCallsQuery,
   GetCallStatsQuery,
@@ -23,6 +22,7 @@ import type { QuickDialCallUseCase } from "../application/use-cases/quick-dial-c
 import type { StopCallUseCase } from "../application/use-cases/stop-call.use-case";
 import type { ExportCallsUseCase } from "../application/use-cases/export-calls.use-case";
 import type { QuickDialInput } from "./call.schema";
+import { proxyCallRecording } from "./recording-proxy.helper";
 
 export class TenantCallController {
   constructor(
@@ -36,6 +36,7 @@ export class TenantCallController {
     private readonly quickDialCallUseCase: QuickDialCallUseCase,
     private readonly stopCallUseCase: StopCallUseCase,
     private readonly exportCallsUseCase: ExportCallsUseCase,
+    private readonly bolnaClientFactory: IBolnaClientFactory,
   ) {}
 
   list = async (
@@ -280,6 +281,29 @@ export class TenantCallController {
     }
   };
 
+  streamRecording = async (
+    req: Request,
+    res: Response,
+    next: NextFunction,
+  ): Promise<void> => {
+    try {
+      const { tenantId } = (req as AuthRequest).user as TenantAuthContext;
+      const callId = param(req, "id");
+      const call = await this.getCallDetailsUseCase.execute(tenantId, callId);
+
+      await proxyCallRecording({
+        req,
+        res,
+        next,
+        call,
+        bolnaClientFactory: this.bolnaClientFactory,
+        mode: "inline",
+      });
+    } catch (err) {
+      next(err);
+    }
+  };
+
   downloadRecording = async (
     req: Request,
     res: Response,
@@ -290,79 +314,14 @@ export class TenantCallController {
       const callId = param(req, "id");
       const call = await this.getCallDetailsUseCase.execute(tenantId, callId);
 
-      if (!call.recording) {
-        throw new NotFoundError("Call recording");
-      }
-
-      let parsedUrl: URL;
-      try {
-        parsedUrl = new URL(call.recording);
-      } catch {
-        throw new AppError(
-          HttpStatus.BAD_REQUEST,
-          "Invalid recording URL",
-          "INVALID_RECORDING_URL",
-        );
-      }
-
-      if (parsedUrl.protocol !== "https:" && parsedUrl.protocol !== "http:") {
-        throw new AppError(
-          HttpStatus.BAD_REQUEST,
-          "Unsupported recording URL protocol",
-          "INVALID_RECORDING_URL",
-        );
-      }
-
-      const upstream = await axios.get<NodeJS.ReadableStream>(
-        parsedUrl.toString(),
-        {
-          responseType: "stream",
-          timeout: 30_000,
-        },
-      );
-
-      const upstreamType = String(
-        upstream.headers["content-type"] ?? "",
-      ).toLowerCase();
-      const isWav =
-        parsedUrl.pathname.toLowerCase().endsWith(".wav") ||
-        upstreamType.includes("wav");
-      const ext = isWav ? "wav" : "mp3";
-      const contentType =
-        upstreamType && upstreamType.startsWith("audio/")
-          ? upstreamType
-          : isWav
-            ? "audio/wav"
-            : "audio/mpeg";
-
-      const idSlice =
-        call.id.replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 8) || "call";
-      const safeName = (call.lead?.name ?? "")
-        .trim()
-        .toLowerCase()
-        .replace(/[^a-z0-9]+/g, "-")
-        .replace(/^-+|-+$/g, "")
-        .slice(0, 48)
-        .replace(/-+$/g, "");
-      const filename = safeName ? `${safeName}-${idSlice}.${ext}` : `${idSlice}.${ext}`;
-
-      res.status(HttpStatus.OK);
-      res.setHeader("Content-Type", contentType);
-      res.setHeader(
-        "Content-Disposition",
-        `attachment; filename="${filename}"`,
-      );
-      res.setHeader("Cache-Control", "private, no-store");
-
-      const stream = upstream.data;
-      stream.on("error", (streamErr: unknown) => {
-        if (!res.headersSent) {
-          next(streamErr);
-        } else {
-          res.destroy();
-        }
+      await proxyCallRecording({
+        req,
+        res,
+        next,
+        call,
+        bolnaClientFactory: this.bolnaClientFactory,
+        mode: "attachment",
       });
-      stream.pipe(res);
     } catch (err) {
       next(err);
     }
