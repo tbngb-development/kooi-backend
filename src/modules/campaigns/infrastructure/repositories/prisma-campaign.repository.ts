@@ -15,7 +15,7 @@ import type {
 import type { CampaignEntityData } from "../../domain/entities/campaign.entity";
 import { CampaignNotFoundError } from "../../domain/errors/campaign.errors";
 import { BatchNotFoundError } from "../../../batches/domain/errors/batch.errors";
-import type { Prisma, CampaignStatus, VoiceProvider } from "@prisma/client";
+import { Prisma, type CampaignStatus, type VoiceProvider } from "@prisma/client";
 import type {
   CampaignDetailOverview,
   CampaignListOverview,
@@ -1343,7 +1343,14 @@ export class PrismaCampaignRepository implements CampaignRepository {
       ...(batchId ? { batchId } : {}),
     };
 
-    const [totalCalls, completedCalls] = await Promise.all([
+    const batchSql = batchId
+      ? Prisma.sql`AND "batchId" = ${batchId}`
+      : Prisma.empty;
+    const callBatchSql = batchId
+      ? Prisma.sql`AND c."batchId" = ${batchId}`
+      : Prisma.empty;
+
+    const [totalCalls, completedCalls, leadStatsRows] = await Promise.all([
       prisma.call.count({
         where: callWhere,
       }),
@@ -1353,6 +1360,18 @@ export class PrismaCampaignRepository implements CampaignRepository {
           status: "COMPLETED",
         },
       }),
+      prisma.$queryRaw<
+        Array<{ completedLeads: number; anyGoalPassedLeads: number }>
+      >`
+        SELECT
+          COUNT(DISTINCT "leadId") FILTER (WHERE status = 'COMPLETED')::int AS "completedLeads",
+          COUNT(DISTINCT "leadId") FILTER (WHERE "goalPassed" = true)::int AS "anyGoalPassedLeads"
+        FROM "Call"
+        WHERE "campaignId" = ${campaignId}
+          AND "tenantId" = ${tenantId}
+          AND "isDeleted" = false
+          ${batchSql}
+      `,
     ]);
 
     if (campaignGoals.length === 0) {
@@ -1367,34 +1386,37 @@ export class PrismaCampaignRepository implements CampaignRepository {
       };
     }
 
-    const toCompletedRate = (count: number): number =>
-      completedCalls > 0
-        ? parseFloat(((count / completedCalls) * 100).toFixed(1))
+    const completedLeads = leadStatsRows[0]?.completedLeads ?? 0;
+    const anyGoalPassedCalls = leadStatsRows[0]?.anyGoalPassedLeads ?? 0;
+
+    // Goal rates count unique leads so multi-attempt Sarvam retries never inflate rates.
+    const toCompletedLeadRate = (uniqueLeadCount: number): number =>
+      completedLeads > 0
+        ? parseFloat(((uniqueLeadCount / completedLeads) * 100).toFixed(1))
         : 0;
 
-    const anyGoalPassedCalls = await prisma.call.count({
-      where: {
-        ...callWhere,
-        goalPassed: true,
-      },
-    });
+    const overallGoalRate = toCompletedLeadRate(anyGoalPassedCalls);
 
-    const overallGoalRate = toCompletedRate(anyGoalPassedCalls);
-
-    const goalGroupCounts = await prisma.callGoalResult.groupBy({
-      by: ["campaignGoalId"],
-      where: {
-        campaignGoal: { campaignId },
-        call: callWhere,
-      },
-      _count: {
-        callId: true,
-      },
-    });
+    const goalGroupCounts = await prisma.$queryRaw<
+      Array<{ campaignGoalId: string; reachedLeads: number }>
+    >`
+      SELECT
+        cgr."campaignGoalId" AS "campaignGoalId",
+        COUNT(DISTINCT c."leadId")::int AS "reachedLeads"
+      FROM "CallGoalResult" cgr
+      JOIN "Call" c ON c.id = cgr."callId"
+      JOIN "CampaignGoal" cg ON cg.id = cgr."campaignGoalId"
+      WHERE cg."campaignId" = ${campaignId}
+        AND c."campaignId" = ${campaignId}
+        AND c."tenantId" = ${tenantId}
+        AND c."isDeleted" = false
+        ${callBatchSql}
+      GROUP BY cgr."campaignGoalId"
+    `;
 
     const countMap = new Map<string, number>();
     for (const group of goalGroupCounts) {
-      countMap.set(group.campaignGoalId, group._count.callId);
+      countMap.set(group.campaignGoalId, group.reachedLeads);
     }
 
     const goals: CampaignGoalMetricItem[] = campaignGoals.map((goal) => {
@@ -1407,7 +1429,7 @@ export class PrismaCampaignRepository implements CampaignRepository {
         expectedValue: goal.expectedValue,
         reachedCalls,
         totalCalls,
-        achievementRate: toCompletedRate(reachedCalls),
+        achievementRate: toCompletedLeadRate(reachedCalls),
       };
     });
 

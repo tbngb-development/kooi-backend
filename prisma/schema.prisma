@@ -435,7 +435,7 @@ model Call {
   id                  String      @id @default(uuid())
   provider            VoiceProvider? @default(BOLNA)
   bolnaCallId         String?     @unique
-  sarvamAttemptId     String?
+  sarvamAttemptId     String?     @unique
   sarvamInteractionId String?
   sarvamUserIdentifier String?
   tenantId            String
@@ -514,7 +514,6 @@ model Call {
   @@index([batchId, isDeleted])
   @@index([batchId, isDeleted, status])
   @@index([batchId])
-  @@index([sarvamAttemptId])
   @@index([sarvamInteractionId])
   @@index([sarvamUserIdentifier])
   @@index([provider])

@@ -1,10 +1,11 @@
-import type { BatchStatus, CallStatus } from "@prisma/client";
-import type {
-  ISarvamWebhookRepository,
-  SarvamAttemptHistoryEntry,
-} from "../interfaces/sarvam-webhook-repository.interface";
+import type { BatchStatus, CallStatus, VoiceProvider } from "@prisma/client";
+import type { ISarvamWebhookRepository } from "../interfaces/sarvam-webhook-repository.interface";
 import type { Logger } from "../../../../shared/logging/logger.interface";
 import { CampaignStatusReconciler } from "../../../campaigns/application/services/campaign-status-reconciler.service";
+import {
+  hasPendingNextActionStatus,
+  pickLatestAttemptPerLead,
+} from "../../domain/rules/sarvam-attempt.rules";
 
 export interface ReconcileSarvamLifecycleInput {
   tenantId: string;
@@ -165,8 +166,7 @@ export class SarvamLifecycleService {
       } else {
         // 100% of leads were genuinely dialed without any stopped leads
         const totalCalls = callsInBatch.length;
-        const allFailed =
-          totalCalls > 0 && callsInBatch.every((c) => c.status === "FAILED");
+        const allFailed = this.areAllLeadsLatestAttemptFailed(callsInBatch);
         const finalBatchStatus: BatchStatus = allFailed ? "FAILED" : "COMPLETED";
 
         await this.repo.updateBatchStatus(batchId, finalBatchStatus, new Date());
@@ -198,10 +198,9 @@ export class SarvamLifecycleService {
     }
 
     // 4. Batch is complete: determine final batch status
-    // Rule: If 100% of calls ended in FAILED, mark FAILED; otherwise COMPLETED
+    // Rule: If every lead's latest attempt ended in FAILED, mark FAILED; otherwise COMPLETED
     const totalCalls = callsInBatch.length;
-    const allFailed =
-      totalCalls > 0 && callsInBatch.every((c) => c.status === "FAILED");
+    const allFailed = this.areAllLeadsLatestAttemptFailed(callsInBatch);
     const finalBatchStatus: BatchStatus = allFailed ? "FAILED" : "COMPLETED";
 
     await this.repo.updateBatchStatus(batchId, finalBatchStatus, new Date());
@@ -230,45 +229,49 @@ export class SarvamLifecycleService {
     }
   }
 
-  public hasPendingRetries(
-    calls: Array<{ id: string; status: CallStatus; callHistory: unknown }>,
+  public areAllLeadsLatestAttemptFailed(
+    calls: Array<{
+      id: string;
+      leadId?: string;
+      provider?: VoiceProvider | null;
+      status: CallStatus;
+      sarvamAttemptId?: string | null;
+      callHistory: unknown;
+      startedAt?: Date | string | null;
+      createdAt?: Date | string | null;
+    }>,
   ): boolean {
-    for (const call of calls) {
-      if (call.status === "COMPLETED") {
-        continue;
+    if (calls.length === 0) return false;
+    const latestByLead = pickLatestAttemptPerLead(calls);
+    if (latestByLead.size === 0) return false;
+    for (const latest of latestByLead.values()) {
+      if (latest.status !== "FAILED") {
+        return false;
       }
+    }
+    return true;
+  }
 
-      const history = Array.isArray(call.callHistory)
-        ? (call.callHistory as SarvamAttemptHistoryEntry[])
-        : [];
+  public hasPendingRetries(
+    calls: Array<{
+      id: string;
+      leadId?: string;
+      provider?: VoiceProvider | null;
+      status: CallStatus;
+      sarvamAttemptId?: string | null;
+      callHistory: unknown;
+      startedAt?: Date | string | null;
+      createdAt?: Date | string | null;
+    }>,
+  ): boolean {
+    const latestByLead = pickLatestAttemptPerLead(calls);
 
-      if (history.length === 0) {
-        continue;
-      }
-
-      // Check strictly the latest attempt for this call/lead
-      const latestAttempt = history[history.length - 1];
-      const nextActionRaw = latestAttempt.next_action_status;
-
-      // Terminal: if next_action_status is null or undefined, no further retry is scheduled
-      if (nextActionRaw === null || nextActionRaw === undefined) {
-        continue;
-      }
-
-      if (typeof nextActionRaw === "string") {
-        const nextAction = nextActionRaw.toLowerCase().trim();
-        if (!nextAction || nextAction === "null" || nextAction === "none") {
-          continue;
-        }
-
-        // Documented pending retry statuses:
-        // retry, reschedule, business_retry, short_duration_retry, provider_error_retry, internal_error_retry
-        // Unknown non-empty values are also safely treated as pending so work is never prematurely completed
+    for (const latest of latestByLead.values()) {
+      // Check strictly the lead's highest retry_attempt's next_action_status,
+      // even if that attempt itself was COMPLETED (e.g. short_duration_retry).
+      if (hasPendingNextActionStatus(latest.nextActionStatus)) {
         return true;
       }
-
-      // Any other non-null value (e.g. object/number) is safely treated as pending
-      return true;
     }
 
     return false;

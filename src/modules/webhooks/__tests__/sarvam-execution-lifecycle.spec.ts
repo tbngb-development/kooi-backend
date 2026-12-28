@@ -255,14 +255,41 @@ describe("Sarvam Call Execution Identity, Retry Handling, and Lifecycle", () => 
         return count;
       }),
 
+      findCallBySarvamAttemptId: vi.fn().mockImplementation(async (attemptId: string) => {
+        for (const call of callsDatabase.values()) {
+          if (call.sarvamAttemptId === attemptId) return call;
+        }
+        return null;
+      }),
+
+      findSarvamCallsForLeadBatch: vi.fn().mockImplementation(async (lId: string, bId: string) => {
+        return Array.from(callsDatabase.values()).filter(
+          (c) => c.leadId === lId && c.batchId === bId && c.provider === "SARVAM",
+        );
+      }),
+
       getCallsInBatch: vi.fn().mockImplementation(async (bId: string) => {
-        const result: Array<{ id: string; status: CallStatus; callHistory: unknown }> = [];
+        const result: Array<{
+          id: string;
+          leadId: string;
+          provider: any;
+          status: CallStatus;
+          sarvamAttemptId: string | null;
+          callHistory: unknown;
+          startedAt: Date | null;
+          createdAt: Date | null;
+        }> = [];
         for (const call of callsDatabase.values()) {
           if (call.batchId === bId) {
             result.push({
               id: call.id,
+              leadId: call.leadId,
+              provider: call.provider,
               status: call.status,
+              sarvamAttemptId: call.sarvamAttemptId,
               callHistory: call.callHistory,
+              startedAt: call.startedAt,
+              createdAt: call.createdAt ?? null,
             });
           }
         }
@@ -494,19 +521,21 @@ describe("Sarvam Call Execution Identity, Retry Handling, and Lifecycle", () => 
 
       const res1 = await useCase.execute(attempt1);
       expect(res1.status).toBe("SUCCESS");
-      expect(res1.callId).toBe("call-1"); // Still call-1!
+      expect(res1.callId).toBe("call-2");
 
-      // Total calls in database remains 1
-      expect(callsDatabase.size).toBe(1);
+      // Each attempt gets its own independent Call row
+      expect(callsDatabase.size).toBe(2);
 
-      const callAfter1 = callsDatabase.get("call-1");
-      expect(callAfter1?.status).toBe("COMPLETED");
-      expect(callAfter1?.duration).toBe(75);
-      expect(callAfter1?.sarvamAttemptId).toBe("att-retry-001");
-      const history = callAfter1?.callHistory as SarvamAttemptHistoryEntry[];
-      expect(history).toHaveLength(2);
-      expect(history[0].attempt_id).toBe("att-retry-000");
-      expect(history[1].attempt_id).toBe("att-retry-001");
+      const stored0 = callsDatabase.get("call-1");
+      expect(stored0?.status).toBe("NO_ANSWER");
+      expect(stored0?.sarvamAttemptId).toBe("att-retry-000");
+      expect((stored0?.callHistory as SarvamAttemptHistoryEntry[])).toHaveLength(1);
+
+      const stored1 = callsDatabase.get("call-2");
+      expect(stored1?.status).toBe("COMPLETED");
+      expect(stored1?.duration).toBe(75);
+      expect(stored1?.sarvamAttemptId).toBe("att-retry-001");
+      expect((stored1?.callHistory as SarvamAttemptHistoryEntry[])).toHaveLength(1);
     });
 
     it("idempotently ignores duplicate webhook delivery for the same attempt_id", async () => {
@@ -951,6 +980,104 @@ describe("Sarvam Call Execution Identity, Retry Handling, and Lifecycle", () => 
       expect(call?.status).toBe("BUSY");
       expect(leadStore.get(leadId)?.status).toBe("BUSY");
       expect(batchStore.get(batch1Id)?.status).toBe("COMPLETED");
+    });
+
+    it("keeps batch RUNNING when latest attempt is COMPLETED with short_duration_retry", async () => {
+      await useCase.execute({
+        app_id: "agent-sarvam-app-1",
+        app_version: 1,
+        attempt_id: "att-short-0",
+        campaign_id: sarvamCampaignId,
+        cohort_id: sarvamCohort1Id,
+        retry_attempt: 0,
+        connectivity_status: "connected",
+        completion_status: "completed",
+        next_action_status: "short_duration_retry",
+        user_identifier: userPhoneNumber,
+        user_phone_number: userPhoneNumber,
+        duration: 4,
+        metadata: { secret: testSecret },
+      });
+
+      expect(batchStore.get(batch1Id)?.status).toBe("RUNNING");
+      expect(batchStore.get(batch1Id)?.completedAt).toBeUndefined();
+    });
+
+    it("does not revert batch completion or lead status when a late older attempt arrives", async () => {
+      // Newer terminal attempt arrives first
+      await useCase.execute({
+        app_id: "agent-sarvam-app-1",
+        app_version: 1,
+        attempt_id: "att-ooo-1",
+        campaign_id: sarvamCampaignId,
+        cohort_id: sarvamCohort1Id,
+        retry_attempt: 1,
+        connectivity_status: "connected",
+        completion_status: "completed",
+        next_action_status: null,
+        user_identifier: userPhoneNumber,
+        user_phone_number: userPhoneNumber,
+        duration: 60,
+        metadata: { secret: testSecret },
+      });
+
+      expect(leadStore.get(leadId)?.status).toBe("CALLED");
+      expect(batchStore.get(batch1Id)?.status).toBe("COMPLETED");
+
+      // Older retryable attempt arrives late
+      await useCase.execute({
+        app_id: "agent-sarvam-app-1",
+        app_version: 1,
+        attempt_id: "att-ooo-0",
+        campaign_id: sarvamCampaignId,
+        cohort_id: sarvamCohort1Id,
+        retry_attempt: 0,
+        connectivity_status: "busy",
+        completion_status: "failed",
+        next_action_status: "retry",
+        user_identifier: userPhoneNumber,
+        user_phone_number: userPhoneNumber,
+        duration: 0,
+        metadata: { secret: testSecret },
+      });
+
+      expect(callsDatabase.size).toBe(2);
+      expect(leadStore.get(leadId)?.status).toBe("CALLED");
+      expect(batchStore.get(batch1Id)?.status).toBe("COMPLETED");
+    });
+
+    it("computes allFailed using each lead's latest attempt", async () => {
+      // Attempt 0: BUSY -> Attempt 1: FAILED => latest is FAILED => batch FAILED
+      await useCase.execute({
+        app_id: "agent-sarvam-app-1",
+        app_version: 1,
+        attempt_id: "att-af-0",
+        campaign_id: sarvamCampaignId,
+        cohort_id: sarvamCohort1Id,
+        retry_attempt: 0,
+        connectivity_status: "busy",
+        completion_status: "failed",
+        next_action_status: "retry",
+        user_identifier: userPhoneNumber,
+        user_phone_number: userPhoneNumber,
+        metadata: { secret: testSecret },
+      });
+      await useCase.execute({
+        app_id: "agent-sarvam-app-1",
+        app_version: 1,
+        attempt_id: "att-af-1",
+        campaign_id: sarvamCampaignId,
+        cohort_id: sarvamCohort1Id,
+        retry_attempt: 1,
+        connectivity_status: "failed",
+        completion_status: "failed",
+        next_action_status: null,
+        user_identifier: userPhoneNumber,
+        user_phone_number: userPhoneNumber,
+        metadata: { secret: testSecret },
+      });
+
+      expect(batchStore.get(batch1Id)?.status).toBe("FAILED");
     });
 
     it("handles hyphenated no-answer terminal call and transitions Batch to COMPLETED", async () => {

@@ -220,6 +220,7 @@ describe("Phase 6: Sarvam Call Billing Integration", () => {
         tenantId,
         callId,
         callAttemptId: "attempt-001",
+        idempotencyKey: `sarvam:call:${tenantId}:attempt-001`,
         durationSec: 45,
       });
 
@@ -301,13 +302,52 @@ describe("Phase 6: Sarvam Call Billing Integration", () => {
   });
 
   describe("3. Multiple Retries & Attempts for One Lead", () => {
-    it("charges only the connected attempt when initial attempt was unanswered", async () => {
+    it("charges only the connected attempt row when initial attempt was unanswered", async () => {
+      const createdCalls: AggregateCallCandidate[] = [];
+      vi.mocked(mockRepo.createAggregateCall).mockImplementation(async (data) => {
+        const created: AggregateCallCandidate = {
+          id: `${callId}-${createdCalls.length + 1}`,
+          tenantId: data.tenantId,
+          campaignId: data.campaignId,
+          batchId: data.batchId,
+          leadId: data.leadId,
+          provider: data.provider,
+          status: data.status,
+          sarvamAttemptId: data.sarvamAttemptId,
+          sarvamInteractionId: data.sarvamInteractionId ?? null,
+          sarvamUserIdentifier: data.sarvamUserIdentifier,
+          duration: data.duration ?? null,
+          recording: null,
+          transcript: data.transcript ?? null,
+          transcriptMessages: data.transcriptMessages ?? null,
+          callHistory: data.callHistory,
+          extractionResult: data.extractionResult ?? null,
+          startedAt: data.startedAt ?? null,
+          endedAt: data.endedAt ?? null,
+          agentNumber: data.agentNumber ?? null,
+          chargedAmount: data.chargedAmount ?? null,
+          billableSeconds: data.billableSeconds ?? null,
+          platformCost: data.platformCost ?? null,
+        };
+        createdCalls.push(created);
+        inMemoryCall = created;
+        return created;
+      });
+      vi.mocked(mockRepo.updateAggregateCall).mockImplementation(async (id, data) => {
+        const target = createdCalls.find((c) => c.id === id);
+        if (!target) return;
+        Object.assign(target, data);
+      });
+      (mockRepo as any).findSarvamCallsForLeadBatch = vi.fn().mockImplementation(async () => createdCalls);
+
       // Attempt 0: Unanswered
       const attempt0 = createAttemptPayload("attempt-001", "no_answer", 0, 0, "retry");
       await useCase.execute(attempt0);
 
       expect(mockDebitUseCase.execute).not.toHaveBeenCalled();
-      expect(inMemoryCall?.callHistory).toHaveLength(1);
+      expect(createdCalls).toHaveLength(1);
+      expect(createdCalls[0].chargedAmount).toBeNull();
+      expect(createdCalls[0].callHistory).toHaveLength(1);
 
       // Attempt 1: Connected (retried)
       const attempt1 = createAttemptPayload("attempt-002", "connected", 50, 1, null);
@@ -316,21 +356,61 @@ describe("Phase 6: Sarvam Call Billing Integration", () => {
       expect(mockDebitUseCase.execute).toHaveBeenCalledTimes(1);
       expect(mockDebitUseCase.execute).toHaveBeenCalledWith({
         tenantId,
-        callId,
+        callId: `${callId}-2`,
         callAttemptId: "attempt-002",
+        idempotencyKey: `sarvam:call:${tenantId}:attempt-002`,
         durationSec: 50,
       });
 
-      expect(inMemoryCall?.chargedAmount).toBe(150);
-      expect(inMemoryCall?.billableSeconds).toBe(60);
+      expect(createdCalls).toHaveLength(2);
+      expect(createdCalls[0].chargedAmount).toBeNull();
+      expect(createdCalls[1].chargedAmount).toBe(150);
+      expect(createdCalls[1].billableSeconds).toBe(60);
 
-      const history = inMemoryCall?.callHistory as SarvamAttemptHistoryEntry[];
-      expect(history).toHaveLength(2);
-      expect(history[0].chargedAmount).toBe(0);
-      expect(history[1].chargedAmount).toBe(150);
+      expect(createdCalls[0].callHistory as SarvamAttemptHistoryEntry[]).toHaveLength(1);
+      expect(createdCalls[1].callHistory as SarvamAttemptHistoryEntry[]).toHaveLength(1);
+      expect((createdCalls[0].callHistory as SarvamAttemptHistoryEntry[])[0].chargedAmount).toBe(0);
+      expect((createdCalls[1].callHistory as SarvamAttemptHistoryEntry[])[0].chargedAmount).toBe(150);
     });
 
-    it("accumulates charges and billable duration when multiple attempts connect", async () => {
+    it("stores each connected attempt's own charge without summing across rows", async () => {
+      const createdCalls: AggregateCallCandidate[] = [];
+      vi.mocked(mockRepo.createAggregateCall).mockImplementation(async (data) => {
+        const created: AggregateCallCandidate = {
+          id: `${callId}-${createdCalls.length + 1}`,
+          tenantId: data.tenantId,
+          campaignId: data.campaignId,
+          batchId: data.batchId,
+          leadId: data.leadId,
+          provider: data.provider,
+          status: data.status,
+          sarvamAttemptId: data.sarvamAttemptId,
+          sarvamInteractionId: data.sarvamInteractionId ?? null,
+          sarvamUserIdentifier: data.sarvamUserIdentifier,
+          duration: data.duration ?? null,
+          recording: null,
+          transcript: data.transcript ?? null,
+          transcriptMessages: data.transcriptMessages ?? null,
+          callHistory: data.callHistory,
+          extractionResult: data.extractionResult ?? null,
+          startedAt: data.startedAt ?? null,
+          endedAt: data.endedAt ?? null,
+          agentNumber: data.agentNumber ?? null,
+          chargedAmount: data.chargedAmount ?? null,
+          billableSeconds: data.billableSeconds ?? null,
+          platformCost: data.platformCost ?? null,
+        };
+        createdCalls.push(created);
+        inMemoryCall = created;
+        return created;
+      });
+      vi.mocked(mockRepo.updateAggregateCall).mockImplementation(async (id, data) => {
+        const target = createdCalls.find((c) => c.id === id);
+        if (!target) return;
+        Object.assign(target, data);
+      });
+      (mockRepo as any).findSarvamCallsForLeadBatch = vi.fn().mockImplementation(async () => createdCalls);
+
       vi.mocked(mockDebitUseCase.execute)
         .mockResolvedValueOnce({
           amountPaisa: 100,
@@ -353,26 +433,31 @@ describe("Phase 6: Sarvam Call Billing Integration", () => {
       const attempt0 = createAttemptPayload("attempt-001", "connected", 25, 0, "retry");
       await useCase.execute(attempt0);
 
-      expect(inMemoryCall?.chargedAmount).toBe(100);
-      expect(inMemoryCall?.billableSeconds).toBe(30);
+      expect(createdCalls[0].chargedAmount).toBe(100);
+      expect(createdCalls[0].billableSeconds).toBe(30);
+      expect(createdCalls[0].platformCost).toBe(60);
 
       // Attempt 1 connects for 45s
       const attempt1 = createAttemptPayload("attempt-002", "connected", 45, 1, null);
       await useCase.execute(attempt1);
 
       expect(mockDebitUseCase.execute).toHaveBeenCalledTimes(2);
-      // Total charges accumulated on Call: 100 + 150 = 250 paisa
-      expect(inMemoryCall?.chargedAmount).toBe(250);
-      // Total billable seconds accumulated on Call: 30 + 60 = 90 sec
-      expect(inMemoryCall?.billableSeconds).toBe(90);
+      expect(createdCalls).toHaveLength(2);
 
-      // Platform cost accumulated: 60 paisa (30s) + 120 paisa (60s) = 180 paisa
-      expect(inMemoryCall?.platformCost).toBe(180);
+      // Row 0 keeps its own charge (not overwritten)
+      expect(createdCalls[0].chargedAmount).toBe(100);
+      expect(createdCalls[0].billableSeconds).toBe(30);
+      expect(createdCalls[0].platformCost).toBe(60);
 
-      const history = inMemoryCall?.callHistory as SarvamAttemptHistoryEntry[];
-      expect(history).toHaveLength(2);
-      expect(history[0].chargedAmount).toBe(100);
-      expect(history[1].chargedAmount).toBe(150);
+      // Row 1 holds ONLY its own charge (NOT summed 100 + 150 = 250)
+      expect(createdCalls[1].chargedAmount).toBe(150);
+      expect(createdCalls[1].billableSeconds).toBe(60);
+      expect(createdCalls[1].platformCost).toBe(120);
+
+      expect(createdCalls[0].callHistory as SarvamAttemptHistoryEntry[]).toHaveLength(1);
+      expect(createdCalls[1].callHistory as SarvamAttemptHistoryEntry[]).toHaveLength(1);
+      expect((createdCalls[0].callHistory as SarvamAttemptHistoryEntry[])[0].chargedAmount).toBe(100);
+      expect((createdCalls[1].callHistory as SarvamAttemptHistoryEntry[])[0].chargedAmount).toBe(150);
     });
   });
 

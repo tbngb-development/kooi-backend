@@ -21,9 +21,7 @@ vi.mock("../../../shared/config/database/prisma", () => ({
     call: {
       count: vi.fn(),
     },
-    callGoalResult: {
-      groupBy: vi.fn(),
-    },
+    $queryRaw: vi.fn(),
   },
 }));
 
@@ -125,7 +123,7 @@ describe("PrismaCampaignRepository.getCampaignGoalMetrics", () => {
     vi.clearAllMocks();
   });
 
-  it("computes completedCalls and achievementRate for is_qualified using completed calls as denominator", async () => {
+  it("computes goal rates using unique completed leads while keeping totalCalls and completedCalls per attempt", async () => {
     vi.mocked(prisma.campaign.findFirst).mockResolvedValueOnce({ id: campaignId } as never);
     vi.mocked(prisma.leadBatch.findFirst).mockResolvedValueOnce({ id: batchId } as never);
     vi.mocked(prisma.campaignGoal.findMany).mockResolvedValueOnce([
@@ -138,12 +136,13 @@ describe("PrismaCampaignRepository.getCampaignGoalMetrics", () => {
       } as never,
     ]);
     vi.mocked(prisma.call.count)
-      .mockResolvedValueOnce(120) // totalCalls (includes NO_ANSWER/BUSY/FAILED)
-      .mockResolvedValueOnce(60) // completedCalls (status: COMPLETED)
-      .mockResolvedValueOnce(15); // anyGoalPassedCalls
-    vi.mocked(prisma.callGoalResult.groupBy).mockResolvedValueOnce([
-      { campaignGoalId: "goal-qualified", _count: { callId: 15 } } as never,
-    ]);
+      .mockResolvedValueOnce(120) // totalCalls (per attempt)
+      .mockResolvedValueOnce(60); // completedCalls (per attempt)
+    vi.mocked(prisma.$queryRaw)
+      .mockResolvedValueOnce([{ completedLeads: 40, anyGoalPassedLeads: 10 }] as never)
+      .mockResolvedValueOnce([
+        { campaignGoalId: "goal-qualified", reachedLeads: 10 },
+      ] as never);
 
     const result = await repo.getCampaignGoalMetrics(
       tenantId,
@@ -172,7 +171,7 @@ describe("PrismaCampaignRepository.getCampaignGoalMetrics", () => {
       batchId,
       totalCalls: 120,
       completedCalls: 60,
-      anyGoalPassedCalls: 15,
+      anyGoalPassedCalls: 10,
       overallGoalRate: 25.0,
       goals: [
         {
@@ -180,7 +179,7 @@ describe("PrismaCampaignRepository.getCampaignGoalMetrics", () => {
           displayName: "is_qualified",
           outputVariableName: "is_qualified",
           expectedValue: "true",
-          reachedCalls: 15,
+          reachedCalls: 10,
           totalCalls: 120,
           achievementRate: 25.0,
         },
@@ -188,7 +187,7 @@ describe("PrismaCampaignRepository.getCampaignGoalMetrics", () => {
     });
   });
 
-  it("returns zero rates when completedCalls is zero", async () => {
+  it("returns zero rates when unique completed leads is zero", async () => {
     vi.mocked(prisma.campaign.findFirst).mockResolvedValueOnce({ id: campaignId } as never);
     vi.mocked(prisma.campaignGoal.findMany).mockResolvedValueOnce([
       {
@@ -201,9 +200,10 @@ describe("PrismaCampaignRepository.getCampaignGoalMetrics", () => {
     ]);
     vi.mocked(prisma.call.count)
       .mockResolvedValueOnce(25)
-      .mockResolvedValueOnce(0)
       .mockResolvedValueOnce(0);
-    vi.mocked(prisma.callGoalResult.groupBy).mockResolvedValueOnce([]);
+    vi.mocked(prisma.$queryRaw)
+      .mockResolvedValueOnce([{ completedLeads: 0, anyGoalPassedLeads: 0 }] as never)
+      .mockResolvedValueOnce([] as never);
 
     const result = await repo.getCampaignGoalMetrics(tenantId, campaignId);
 
