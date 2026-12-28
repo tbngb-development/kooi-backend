@@ -42,17 +42,21 @@ export function extractRetryAttemptNumber(value: unknown): number {
   return 0;
 }
 
-function parseDateMs(value: unknown): number {
-  if (!value) return 0;
+export function parseValidDate(value: unknown): Date | null {
+  if (!value) return null;
   if (value instanceof Date) {
-    const ms = value.getTime();
-    return Number.isFinite(ms) ? ms : 0;
+    return Number.isNaN(value.getTime()) ? null : value;
   }
-  if (typeof value === "string") {
-    const ms = new Date(value).getTime();
-    return Number.isFinite(ms) ? ms : 0;
-  }
-  return 0;
+  if (typeof value !== "string") return null;
+  const trimmed = value.trim();
+  if (!trimmed) return null;
+  const parsed = new Date(trimmed);
+  return Number.isNaN(parsed.getTime()) ? null : parsed;
+}
+
+function parseDateMs(value: unknown): number {
+  const parsed = parseValidDate(value);
+  return parsed ? parsed.getTime() : 0;
 }
 
 export function getAttemptTimestampMs(

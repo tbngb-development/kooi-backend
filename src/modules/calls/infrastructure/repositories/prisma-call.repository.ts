@@ -342,10 +342,19 @@ export class PrismaCallRepository implements CallRepository {
     }
 
     if (dateFrom || dateTo) {
-      where.startedAt = {
+      const dateRange = {
         ...(dateFrom && { gte: new Date(dateFrom) }),
         ...(dateTo && { lte: new Date(dateTo) }),
       };
+      where.AND = [
+        ...(Array.isArray(where.AND) ? where.AND : []),
+        {
+          OR: [
+            { startedAt: dateRange },
+            { AND: [{ startedAt: null }, { createdAt: dateRange }] },
+          ],
+        },
+      ];
     }
 
     if (filters.durationCondition && filters.durationSeconds !== undefined) {

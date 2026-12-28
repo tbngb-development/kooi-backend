@@ -1,10 +1,26 @@
 import { describe, it, expect } from "vitest";
 import {
   hasPendingNextActionStatus,
+  parseValidDate,
   pickLatestAttemptPerLead,
 } from "../domain/rules/sarvam-attempt.rules";
 
 describe("sarvam-attempt.rules", () => {
+  it("parses valid dates and rejects invalid or empty values", () => {
+    expect(parseValidDate("2026-04-01T10:00:00Z")?.toISOString()).toBe(
+      "2026-04-01T10:00:00.000Z",
+    );
+    const d = new Date("2026-04-01T10:00:00Z");
+    expect(parseValidDate(d)).toBe(d);
+    expect(parseValidDate(null)).toBeNull();
+    expect(parseValidDate(undefined)).toBeNull();
+    expect(parseValidDate("")).toBeNull();
+    expect(parseValidDate("   ")).toBeNull();
+    expect(parseValidDate("not-a-date")).toBeNull();
+    expect(parseValidDate(new Date("invalid"))).toBeNull();
+    expect(parseValidDate(12345)).toBeNull();
+  });
+
   it("treats short_duration_retry as pending even on a COMPLETED attempt", () => {
     expect(hasPendingNextActionStatus("short_duration_retry")).toBe(true);
     expect(hasPendingNextActionStatus(null)).toBe(false);

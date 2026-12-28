@@ -28,6 +28,7 @@ import {
   extractRetryAttemptNumber,
   getAttemptTimestampMs,
   inspectExistingSarvamAttempts,
+  parseValidDate,
   shouldUpdateLeadStatusForAttempt,
 } from "../../domain/rules/sarvam-attempt.rules";
 
@@ -201,9 +202,14 @@ export class ProcessSarvamWebhookUseCase {
                   .join("\n")
               : null;
 
-          const startedAt = p.start_datetime ? new Date(p.start_datetime) : null;
-          const endedAt = p.end_datetime ? new Date(p.end_datetime) : null;
-          const executedAt = p.executed_at ?? new Date().toISOString();
+          const receivedAt = new Date();
+          const executedAtDate = parseValidDate(p.executed_at);
+          const startedAt =
+            parseValidDate(p.start_datetime) ?? executedAtDate ?? receivedAt;
+          const endedAt = parseValidDate(p.end_datetime);
+          const executedAt = executedAtDate
+            ? executedAtDate.toISOString()
+            : receivedAt.toISOString();
           const retryAttempt = extractRetryAttemptNumber(p.retry_attempt);
 
           const attemptDisposition = this.mapAttemptDisposition(p);

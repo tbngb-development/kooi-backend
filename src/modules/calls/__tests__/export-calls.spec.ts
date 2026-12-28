@@ -101,6 +101,26 @@ describe("call export CSV helpers", () => {
         "\"\",\"+919999999999\",\"Completed\",\"2026-11-21 05:30:00\"",
     );
   });
+
+  it("falls back to createdAt in CSV Date & Time column when startedAt is null", () => {
+    const csv = serializeCallsToCsv(
+      [
+        call({
+          id: "busy-null-start",
+          status: "BUSY",
+          startedAt: null,
+          createdAt: "2026-11-21T07:45:00.000Z",
+          lead: { id: "l1", name: "Kiran", phone: "+919876543210" },
+        }),
+      ],
+      "UTC",
+    );
+
+    expect(csv).toBe(
+      "\uFEFF\"Name\",\"Contact Number\",\"Status\",\"Date & Time\"\r\n" +
+        "\"Kiran\",\"+919876543210\",\"Busy\",\"2026-11-21 07:45:00\"",
+    );
+  });
 });
 
 describe("ExportCallsUseCase", () => {

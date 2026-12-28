@@ -808,4 +808,75 @@ describe("ProcessSarvamWebhookUseCase", () => {
       expect(mockRepo.markCampaignRunningIfActive).not.toHaveBeenCalled();
     });
   });
+
+  describe("Timestamp Fallbacks for Not-Connected Attempts", () => {
+    it("falls back startedAt to executed_at while keeping endedAt null when start_datetime/end_datetime are null", async () => {
+      const executedAt = "2026-04-01T11:22:33.000Z";
+      const payload: SarvamWebhookAttemptPayload = {
+        ...basePayload,
+        attempt_id: "attempt-busy-no-start",
+        connectivity_status: "busy",
+        completion_status: "failed",
+        next_action_status: null,
+        duration: null,
+        executed_at: executedAt,
+        start_datetime: null,
+        end_datetime: null,
+      };
+
+      const result = await useCase.execute(payload);
+
+      expect(result.status).toBe("SUCCESS");
+      expect(inMemoryCall?.status).toBe("BUSY");
+      expect(inMemoryCall?.startedAt).toEqual(new Date(executedAt));
+      expect(inMemoryCall?.endedAt).toBeNull();
+    });
+
+    it("falls back startedAt to webhook receipt time when start_datetime and executed_at are missing", async () => {
+      const before = Date.now();
+      const payload: SarvamWebhookAttemptPayload = {
+        ...basePayload,
+        attempt_id: "attempt-no-answer-no-dates",
+        connectivity_status: "no_answer",
+        completion_status: "failed",
+        next_action_status: null,
+        duration: 0,
+        executed_at: null,
+        start_datetime: null,
+        end_datetime: null,
+      };
+
+      const result = await useCase.execute(payload);
+      const after = Date.now();
+
+      expect(result.status).toBe("SUCCESS");
+      expect(inMemoryCall?.status).toBe("NO_ANSWER");
+      expect(inMemoryCall?.startedAt).toBeInstanceOf(Date);
+      expect(inMemoryCall!.startedAt!.getTime()).toBeGreaterThanOrEqual(before);
+      expect(inMemoryCall!.startedAt!.getTime()).toBeLessThanOrEqual(after);
+      expect(inMemoryCall?.endedAt).toBeNull();
+    });
+
+    it("ignores invalid start_datetime strings and falls back cleanly to executed_at", async () => {
+      const executedAt = "2026-04-02T08:15:00.000Z";
+      const payload: SarvamWebhookAttemptPayload = {
+        ...basePayload,
+        attempt_id: "attempt-failed-invalid-start",
+        connectivity_status: "failed",
+        completion_status: "failed",
+        next_action_status: null,
+        duration: 0,
+        executed_at: executedAt,
+        start_datetime: "invalid-date",
+        end_datetime: "invalid-end",
+      };
+
+      const result = await useCase.execute(payload);
+
+      expect(result.status).toBe("SUCCESS");
+      expect(inMemoryCall?.status).toBe("FAILED");
+      expect(inMemoryCall?.startedAt).toEqual(new Date(executedAt));
+      expect(inMemoryCall?.endedAt).toBeNull();
+    });
+  });
 });
