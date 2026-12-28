@@ -57,8 +57,8 @@ export function buildRoutes(c: AppContainer): Router {
   router.get("/health", (_req, res) => {
     res.json({
       status: "OK",
-      service: "Lead Qualification API",
-      version: "1.0.0",
+      service: "KOOI Backend API",
+      version: "2.7.0",
       timestamp: new Date().toISOString(),
     });
   });
