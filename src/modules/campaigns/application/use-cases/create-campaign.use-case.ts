@@ -24,14 +24,18 @@ import {
   CampaignSarvamAgentRequiredError,
   CampaignScheduleRequiredError,
   ExternalCampaignCreationFailedError,
+  ExternalCampaignValidationError,
   MissingRequiredVariablesError,
   InvalidCampaignVariableValueError,
   RetryConfigNotAllowedError,
   MaxActiveCampaignsReachedError,
   SarvamActiveCampaignLimitReachedError,
 } from "../../domain/errors/campaign.errors";
+import { AppError } from "../../../../shared/errors/app.error";
+import { ValidationError } from "../../../../shared/errors/validation.error";
 import { HttpStatus } from "../../../../shared/constants/http-status";
 import { validateAndCleanVariables } from "../../domain/rules/campaign-variable.rules";
+import { validateSarvamCampaignMetadata } from "../../domain/rules/sarvam-campaign-validation.rules";
 import { SarvamAgentMapper } from "../../../sarvam-agents/application/mappers/sarvam-agent.mapper";
 import { validateSarvamCampaignVariables } from "../../../sarvam-agents/domain/rules/sarvam-variable.rules";
 import { resolveSarvamCampaignRetry } from "../../../sarvam-agents/domain/rules/sarvam-retry-config.rules";
@@ -181,6 +185,35 @@ export class CreateCampaignUseCase {
     }
   }
 
+  private async cleanupUploadedImage(
+    tenantId: string,
+    imageUrl: string | null,
+    reason: string,
+  ): Promise<void> {
+    if (!imageUrl || !this.fileStorage?.deleteByUrl) {
+      return;
+    }
+
+    try {
+      await this.fileStorage.deleteByUrl(imageUrl, { resourceType: "image" });
+      this.logger?.info("Cleaned up orphaned campaign reference image", {
+        action: "campaign.create.image_cleanup_success",
+        tenantId,
+        imageUrl,
+        reason,
+      });
+    } catch (cleanupErr) {
+      this.logger?.warn("Failed to delete orphaned campaign reference image", {
+        action: "campaign.create.image_cleanup_failed",
+        tenantId,
+        imageUrl,
+        reason,
+        error:
+          cleanupErr instanceof Error ? cleanupErr.message : String(cleanupErr),
+      });
+    }
+  }
+
   // ── Bolna Creation Flow (Preserved exactly as-is) ─────────────
   private async createBolnaCampaign(
     tenantId: string,
@@ -212,15 +245,25 @@ export class CreateCampaignUseCase {
 
     const imageUrl = await this.uploadReferenceImage(tenantId, imageFile);
 
-    const campaign = await this.campaignRepo.create(tenantId, {
-      name: input.name,
-      description: input.description,
-      imageUrl,
-      assistantId: input.assistantId,
-      provider: selectedProvider,
-      variables: cleaned,
-      defaultRetryConfig: finalRetryConfig,
-    });
+    let campaign;
+    try {
+      campaign = await this.campaignRepo.create(tenantId, {
+        name: input.name,
+        description: input.description,
+        imageUrl,
+        assistantId: input.assistantId,
+        provider: selectedProvider,
+        variables: cleaned,
+        defaultRetryConfig: finalRetryConfig,
+      });
+    } catch (dbErr) {
+      await this.cleanupUploadedImage(
+        tenantId,
+        imageUrl,
+        "bolna_db_persistence_failed",
+      );
+      throw dbErr;
+    }
 
     this.logger?.info("Bolna campaign created", {
       action: "campaign.create",
@@ -244,6 +287,15 @@ export class CreateCampaignUseCase {
     if (!input.sarvamAgentId) {
       throw new CampaignSarvamAgentRequiredError();
     }
+
+    const sarvamMetadataIssues = validateSarvamCampaignMetadata({
+      name: input.name,
+      description: input.description,
+    });
+    if (sarvamMetadataIssues.length > 0) {
+      throw new ValidationError(sarvamMetadataIssues);
+    }
+    const normalizedName = input.name.trim();
 
     const sarvamAgent = await this.campaignRepo.findSarvamAgentWithApiKey(
       tenantId,
@@ -381,7 +433,7 @@ export class CreateCampaignUseCase {
     };
 
     const sarvamPayload: CreateSarvamCampaignPayload = {
-      name: input.name,
+      name: normalizedName,
       description: input.description || null,
       start_timestamp: startIso,
       end_timestamp: endIso,
@@ -444,6 +496,12 @@ export class CreateCampaignUseCase {
         details: err?.details,
       });
 
+      await this.cleanupUploadedImage(
+        tenantId,
+        imageUrl,
+        "sarvam_create_failed",
+      );
+
       // If Sarvam API returned 429 Too Many Requests (or active campaign limit error)
       const isLimitReached =
         err?.statusCode === 429 ||
@@ -457,6 +515,19 @@ export class CreateCampaignUseCase {
         throw new SarvamActiveCampaignLimitReachedError(input.sarvamAgentId);
       }
 
+      if (
+        err instanceof AppError &&
+        err.statusCode === HttpStatus.UNPROCESSABLE_ENTITY
+      ) {
+        const providerDetail = (
+          err.cause as { detail?: string } | undefined
+        )?.detail;
+        throw new ExternalCampaignValidationError(
+          providerDetail ||
+            "Invalid campaign parameters rejected by voice provider.",
+        );
+      }
+
       // Provider creation failed: do NOT create local campaign
       throw new ExternalCampaignCreationFailedError();
     }
@@ -465,7 +536,7 @@ export class CreateCampaignUseCase {
     try {
       const campaign = await this.campaignRepo.create(tenantId, {
         id: localCampaignId,
-        name: input.name,
+        name: normalizedName,
         description: input.description,
         imageUrl,
         status: "DRAFT",
@@ -537,6 +608,12 @@ export class CreateCampaignUseCase {
           },
         );
       }
+
+      await this.cleanupUploadedImage(
+        tenantId,
+        imageUrl,
+        "sarvam_db_persistence_failed",
+      );
 
       throw new ExternalCampaignCreationFailedError();
     }

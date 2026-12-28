@@ -53,6 +53,18 @@ export class ExternalCampaignCreationFailedError extends AppError {
   }
 }
 
+export class ExternalCampaignValidationError extends AppError {
+  constructor(
+    message: string = "Invalid campaign configuration rejected by voice provider.",
+  ) {
+    super(
+      HttpStatus.UNPROCESSABLE_ENTITY,
+      message,
+      "CAMPAIGN_VALIDATION_FAILED",
+    );
+  }
+}
+
 export class CampaignScheduleRequiredError extends AppError {
   constructor(
     message: string = "Campaign scheduling (start/end timestamp and allowed schedule) is required for Sarvam campaigns",

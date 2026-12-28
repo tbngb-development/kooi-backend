@@ -280,6 +280,8 @@ export class SarvamCampaignClient implements ISarvamCampaignClient {
       statusCode === 422 ? HttpStatus.UNPROCESSABLE_ENTITY : statusCode,
       message,
       "SARVAM_API_ERROR",
+      true,
+      detail ? { detail } : undefined,
     );
   }
 }

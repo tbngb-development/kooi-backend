@@ -20,6 +20,40 @@ function configureCloudinary(): void {
 
 configureCloudinary();
 
+// ── Helpers ──────────────────────────────────────────────────────────────────
+
+export function extractCloudinaryPublicId(
+  url: string,
+  resourceType: UploadOptions["resourceType"] = "raw",
+): string | null {
+  try {
+    const parsed = new URL(url);
+    const marker = "/upload/";
+    const markerIndex = parsed.pathname.indexOf(marker);
+    if (markerIndex === -1) {
+      return null;
+    }
+
+    let assetPath = parsed.pathname.slice(markerIndex + marker.length);
+    if (!assetPath) {
+      return null;
+    }
+
+    // Strip optional Cloudinary version segment (e.g., "v1735366738/")
+    assetPath = assetPath.replace(/^v\d+\//, "");
+    assetPath = decodeURIComponent(assetPath);
+
+    // Cloudinary keeps file extensions in public_id only for "raw" assets
+    if (resourceType !== "raw") {
+      assetPath = assetPath.replace(/\.[^/.]+$/, "");
+    }
+
+    return assetPath || null;
+  } catch {
+    return null;
+  }
+}
+
 // ── Implementation ───────────────────────────────────────────────────────────
 
 export class CloudinaryStorageProvider implements FileStorageProvider {
@@ -83,5 +117,38 @@ export class CloudinaryStorageProvider implements FileStorageProvider {
 
       streamifier.createReadStream(buffer).pipe(uploadStream);
     });
+  }
+
+  async deleteByUrl(url: string, options?: UploadOptions): Promise<void> {
+    const resource_type = options?.resourceType ?? "raw";
+    const publicId = extractCloudinaryPublicId(url, resource_type);
+
+    if (!publicId) {
+      this.logger?.warn("Unable to extract Cloudinary public_id from URL for deletion", {
+        action: "cloudinary.delete_invalid_url",
+        url,
+        resourceType: resource_type,
+      });
+      return;
+    }
+
+    const result = await cloudinary.uploader.destroy(publicId, {
+      resource_type,
+    });
+
+    if (result?.result === "ok") {
+      this.logger?.info("Cloudinary asset deleted successfully", {
+        action: "cloudinary.delete_success",
+        publicId,
+        resourceType: resource_type,
+      });
+    } else {
+      this.logger?.warn("Cloudinary asset deletion did not report ok", {
+        action: "cloudinary.delete_non_ok",
+        publicId,
+        resourceType: resource_type,
+        result: result?.result,
+      });
+    }
   }
 }

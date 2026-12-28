@@ -11,6 +11,7 @@ import {
   RetryConfigNotAllowedError,
 } from "../domain/errors/campaign.errors";
 import { PlatformAgentNotFoundError } from "../../platform-agents/domain/errors/platform-agent.errors";
+import { ValidationError } from "../../../shared/errors/validation.error";
 import type { CampaignRepository } from "../application/interfaces/campaign-repository.interface";
 import type { Request, Response } from "express";
 
@@ -657,6 +658,40 @@ describe("Admin Campaign Update UseCase & Controller", () => {
           allowed_schedule: newSchedule,
         }),
       );
+    });
+
+    it("should reject Sarvam name over 50 chars, invalid chars, or description over 150 chars", async () => {
+      mockCampaignRepo.findById = vi.fn().mockResolvedValue({
+        ...sarvamCampaign,
+        status: "DRAFT",
+      });
+
+      await expect(
+        sarvamUpdateUseCase.execute({
+          tenantId: "tenant-abc",
+          campaignId: "campaign-123",
+          name: "Lead Outreach image test - 27 Dec 2026 - 28 Dec 2026",
+        }),
+      ).rejects.toBeInstanceOf(ValidationError);
+
+      await expect(
+        sarvamUpdateUseCase.execute({
+          tenantId: "tenant-abc",
+          campaignId: "campaign-123",
+          name: "Invalid @ Name!",
+        }),
+      ).rejects.toBeInstanceOf(ValidationError);
+
+      await expect(
+        sarvamUpdateUseCase.execute({
+          tenantId: "tenant-abc",
+          campaignId: "campaign-123",
+          description: "x".repeat(151),
+        }),
+      ).rejects.toBeInstanceOf(ValidationError);
+
+      expect(mockSarvamClient.updateCampaign).not.toHaveBeenCalled();
+      expect(mockCampaignRepo.update).not.toHaveBeenCalled();
     });
   });
 
