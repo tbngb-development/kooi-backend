@@ -88,7 +88,6 @@ export class PrismaLeadRepository implements LeadRepository {
         name: l.name,
         phone: l.phone,
         email: l.email,
-        company: l.company,
         status: l.status as LeadStatus,
         doNotCall: l.contact?.doNotCall ?? false,
         stoppedReason: l.stoppedReason,
@@ -172,7 +171,6 @@ export class PrismaLeadRepository implements LeadRepository {
       name: lead.name,
       phone: lead.phone,
       email: lead.email,
-      company: lead.company,
       status: lead.status as LeadStatus,
       doNotCall: lead.contact?.doNotCall ?? false,
       stoppedReason: lead.stoppedReason,
@@ -192,13 +190,18 @@ export class PrismaLeadRepository implements LeadRepository {
       batch: lead.batch,
       calls: lead.calls.map((c) => ({
         id: c.id,
+        provider: c.provider,
         bolnaCallId: c.bolnaCallId,
+        sarvamAttemptId: c.sarvamAttemptId,
         status: c.status as CallStatus,
         duration: c.duration,
         cost: c.cost,
         recording: c.recording,
         transcript: c.transcript,
         summary: c.summary,
+        callHistory: c.callHistory ?? null,
+        startedAt: c.startedAt,
+        endedAt: c.endedAt,
         createdAt: c.createdAt,
         callAnalysis: c.callAnalysis
           ? {
@@ -288,26 +291,32 @@ export class PrismaLeadRepository implements LeadRepository {
       ...(campaignId && { campaignId }),
     };
 
-    const [total, pending, calling, called, failed, noAnswer, doNotCall] =
-      await Promise.all([
-        prisma.lead.count({ where }),
-        prisma.lead.count({ where: { ...where, status: "PENDING" } }),
-        prisma.lead.count({ where: { ...where, status: "CALLING" } }),
-        prisma.lead.count({ where: { ...where, status: "CALLED" } }),
-        prisma.lead.count({ where: { ...where, status: "FAILED" } }),
-        prisma.lead.count({ where: { ...where, status: "NO_ANSWER" } }),
-        prisma.lead.count({
-          where: { ...where, contact: { doNotCall: true } },
-        }),
-      ]);
+    const [statusGroups, doNotCall] = await Promise.all([
+      prisma.lead.groupBy({
+        by: ["status"],
+        where,
+        _count: true,
+      }),
+      prisma.lead.count({
+        where: { ...where, contact: { doNotCall: true } },
+      }),
+    ]);
+
+    const countsByStatus = new Map<LeadStatus, number>();
+    let total = 0;
+    for (const group of statusGroups) {
+      const count = group._count;
+      countsByStatus.set(group.status, count);
+      total += count;
+    }
 
     return {
       total,
-      pending,
-      calling,
-      called,
-      failed,
-      noAnswer,
+      pending: countsByStatus.get("PENDING") ?? 0,
+      calling: countsByStatus.get("CALLING") ?? 0,
+      called: countsByStatus.get("CALLED") ?? 0,
+      failed: countsByStatus.get("FAILED") ?? 0,
+      noAnswer: countsByStatus.get("NO_ANSWER") ?? 0,
       doNotCall,
     };
   }

@@ -25,10 +25,12 @@ import {
   RetryConfigNotAllowedError,
 } from "../../domain/errors/campaign.errors";
 import { AppError } from "../../../../shared/errors/app.error";
+import { ValidationError } from "../../../../shared/errors/validation.error";
 import { HttpStatus } from "../../../../shared/constants/http-status";
 import { env } from "../../../../shared/config/env";
 import { PlatformAgentNotFoundError } from "../../../platform-agents/domain/errors/platform-agent.errors";
 import { validateAndCleanVariables } from "../../domain/rules/campaign-variable.rules";
+import { validateSarvamCampaignMetadata } from "../../domain/rules/sarvam-campaign-validation.rules";
 import { validateSarvamCampaignVariables } from "../../../sarvam-agents/domain/rules/sarvam-variable.rules";
 import { SarvamAgentMapper } from "../../../sarvam-agents/application/mappers/sarvam-agent.mapper";
 import {
@@ -86,6 +88,19 @@ export class UpdateCampaignUseCase {
 
     if (campaign.isDeleted) {
       throw new CampaignAlreadyDeletedError();
+    }
+
+    if (
+      campaign.provider === "SARVAM" &&
+      (input.name !== undefined || input.description !== undefined)
+    ) {
+      const sarvamMetadataIssues = validateSarvamCampaignMetadata({
+        name: input.name,
+        description: input.description,
+      });
+      if (sarvamMetadataIssues.length > 0) {
+        throw new ValidationError(sarvamMetadataIssues);
+      }
     }
 
     // 2. Resolve assistant / platform agent if provided

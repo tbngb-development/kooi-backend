@@ -112,8 +112,9 @@ export class CallCompletionService {
       historyList.push(historyEntry);
     }
 
-    // 3. Persist call terminal state
-    await this.webhookRepo.updateCallTerminalState(call.id, {
+    // 3. Atomically lock the call row, persist terminal state, and queue for
+    // review only on first-time eligibility (done inside the DB transaction).
+    await this.webhookRepo.completeCallAndMaybeQueueReview(call.tenantId, call.id, {
       status: "COMPLETED",
       transcript,
       transcriptMessages: messages.length > 0 ? messages : null,

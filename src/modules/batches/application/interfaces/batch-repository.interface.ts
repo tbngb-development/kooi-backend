@@ -20,7 +20,6 @@ export interface PendingLeadRow {
   name: string | null;
   phone: string;
   email: string | null;
-  company: string | null;
   metadata: Record<string, unknown> | null;
 }
 

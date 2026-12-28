@@ -1,4 +1,4 @@
-import axios, { type AxiosInstance } from "axios";
+import axios, { type AxiosInstance, type AxiosResponse } from "axios";
 import FormData from "form-data";
 import { normalizePhoneNumber } from "../../../../modules/leads/domain/rules/phone.rules";
 import type { Logger } from "../../../logging/logger.interface";
@@ -60,6 +60,12 @@ export interface IBolnaClient {
   };
   executions: {
     get(executionId: string): Promise<BolnaExecution>;
+  };
+  recordings: {
+    getStream(
+      recordingUrl: string,
+      options?: { range?: string },
+    ): Promise<AxiosResponse<NodeJS.ReadableStream>>;
   };
   extractions: {
     listCategories(
@@ -333,6 +339,46 @@ export class BolnaClient implements IBolnaClient {
         `/executions/${executionId}`,
       );
       return response.data;
+    },
+  };
+
+  recordings = {
+    getStream: async (
+      recordingUrl: string,
+      options?: { range?: string },
+    ): Promise<AxiosResponse<NodeJS.ReadableStream>> => {
+      const parsedUrl = new URL(recordingUrl);
+      if (parsedUrl.protocol !== "https:" && parsedUrl.protocol !== "http:") {
+        throw new Error("Unsupported Bolna recording URL protocol.");
+      }
+
+      const expectedOrigin = new URL(this.baseUrl).origin;
+      if (parsedUrl.origin !== expectedOrigin) {
+        throw new Error(
+          `Refusing to send Bolna credentials to unexpected origin: ${parsedUrl.origin}`,
+        );
+      }
+
+      const headers: Record<string, string> = {
+        Authorization: `Bearer ${this.apiKey}`,
+      };
+      if (options?.range) {
+        headers.Range = options.range;
+      }
+
+      this.logger?.debug("Streaming Bolna recording", {
+        action: "bolna.recordings.get_stream",
+        pathname: parsedUrl.pathname,
+        hasRange: Boolean(options?.range),
+      });
+
+      return axios.get<NodeJS.ReadableStream>(parsedUrl.toString(), {
+        headers,
+        responseType: "stream",
+        timeout: 30_000,
+        validateStatus: (status) =>
+          (status >= 200 && status < 300) || status === 416,
+      });
     },
   };
 

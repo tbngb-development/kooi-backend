@@ -99,5 +99,29 @@ describe("SarvamCampaignClient", () => {
     expect(sentPayload.app_config.retry_config.max_retries).toBe(0);
     expect(sentPayload.app_config.retry_config).not.toHaveProperty("retry_interval_minutes");
   });
+
+  it("attaches parsed provider detail as cause on 422 AppError", async () => {
+    mockPost.mockRejectedValueOnce({
+      message: "Request failed with status code 422",
+      response: {
+        status: 422,
+        data: {
+          error: {
+            message: "(422) Invalid Parameter",
+            code: 422,
+            data: { details: "name: String should have at most 50 characters" },
+          },
+        },
+      },
+    });
+
+    await expect(
+      client.createCampaign("org-1", "ws-1", "key-123", basePayload),
+    ).rejects.toMatchObject({
+      statusCode: 422,
+      code: "SARVAM_API_ERROR",
+      cause: { detail: "name: String should have at most 50 characters" },
+    });
+  });
 });
 

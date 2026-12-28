@@ -28,6 +28,8 @@ export function buildAdminCallRoutes(
   router.get("/", validateQuery(adminListCallsQuerySchema), controller.list);
   router.get("/available-filters", controller.getAvailableFilters);
   router.get("/:id/transcript", controller.getTranscript);
+  router.get("/:id/recording/stream", controller.streamRecording);
+  router.get("/:id/recording/download", controller.downloadRecording);
 
   // Bolna reconciliation sync
   router.post("/sync-bolna", controller.syncBolna);

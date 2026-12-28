@@ -1,4 +1,4 @@
-import type { BatchStatus, CampaignStatus, CallStatus, LeadStatus, LeadStopReason, VoiceProvider } from "@prisma/client";
+import type { BatchStatus, CampaignStatus, CallStatus, LeadStatus, LeadStopReason, Prisma, ReviewStatus, VoiceProvider } from "@prisma/client";
 import type { RecordingRetrievalStatus } from "../../../calls/domain/errors/sarvam-recording.errors";
 
 export interface AggregateCallCandidate {
@@ -20,6 +20,7 @@ export interface AggregateCallCandidate {
   extractionResult: unknown;
   startedAt: Date | null;
   endedAt: Date | null;
+  createdAt?: Date | null;
   agentNumber: string | null;
   cost?: number | null;
   platformCost?: number | null;
@@ -30,6 +31,7 @@ export interface AggregateCallCandidate {
   appliedIncrementSec?: number | null;
   chargedAmount?: number | null;
   goalPassed?: boolean;
+  reviewStatus?: ReviewStatus | null;
 }
 
 export interface SarvamAttemptHistoryEntry {
@@ -93,6 +95,7 @@ export interface CreateAggregateCallData {
   appliedIncrementSec?: number | null;
   chargedAmount?: number | null;
   goalPassed?: boolean;
+  reviewStatus?: ReviewStatus | null;
 }
 
 export interface UpdateAggregateCallData {
@@ -117,6 +120,7 @@ export interface UpdateAggregateCallData {
   appliedIncrementSec?: number | null;
   chargedAmount?: number | null;
   goalPassed?: boolean;
+  reviewStatus?: ReviewStatus | null;
 }
 
 export interface CampaignGoalSnapshot {
@@ -138,6 +142,17 @@ export interface ISarvamWebhookRepository {
     batchId: string,
   ): Promise<AggregateCallCandidate | null>;
 
+  findCallBySarvamAttemptId?(
+    attemptId: string,
+  ): Promise<AggregateCallCandidate | null>;
+
+  findSarvamCallsForLeadBatch?(
+    leadId: string,
+    batchId: string,
+  ): Promise<AggregateCallCandidate[]>;
+
+  getTransactionClient?(): Prisma.TransactionClient | undefined;
+
   createAggregateCall(
     data: CreateAggregateCallData,
   ): Promise<AggregateCallCandidate>;
@@ -146,6 +161,15 @@ export interface ISarvamWebhookRepository {
     callId: string,
     data: UpdateAggregateCallData,
   ): Promise<void>;
+
+  /**
+   * Transitions reviewStatus from null -> PENDING only, leaving all other
+   * review fields untouched.
+   */
+  markCallPendingReviewIfUnset?(
+    tenantId: string,
+    callId: string,
+  ): Promise<boolean>;
 
   updateLeadStatus(leadId: string, status: LeadStatus): Promise<void>;
 
@@ -175,7 +199,18 @@ export interface ISarvamWebhookRepository {
 
   getCallsInBatch(
     batchId: string,
-  ): Promise<Array<{ id: string; status: CallStatus; callHistory: unknown }>>;
+  ): Promise<
+    Array<{
+      id: string;
+      leadId?: string;
+      provider?: VoiceProvider | null;
+      status: CallStatus;
+      sarvamAttemptId?: string | null;
+      callHistory: unknown;
+      startedAt?: Date | null;
+      createdAt?: Date | null;
+    }>
+  >;
 
   updateBatchStatus(
     batchId: string,

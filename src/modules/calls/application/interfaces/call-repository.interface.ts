@@ -29,6 +29,11 @@ export interface ListCallsFilters {
   isDeleted?: boolean;
   goalId?: string;
   goalPassed?: boolean;
+  reviewStatus?: string;
+  assignedToId?: string;
+  reviewOutcome?: string;
+  includeUnassignedReReview?: boolean;
+  actorUserId?: string;
 }
 
 /** Slim call shape used by the contact-list CSV export. */
@@ -93,7 +98,6 @@ export interface DetailedCallResult extends CallEntityData {
     name: string | null;
     phone: string;
     email: string | null;
-    company: string | null;
   } | null;
   campaign: {
     id: string;

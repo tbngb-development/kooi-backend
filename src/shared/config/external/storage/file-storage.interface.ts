@@ -24,4 +24,11 @@ export interface FileStorageProvider {
     folder: string,
     options?: UploadOptions,
   ): Promise<string>;
+
+  /**
+   * Deletes a previously uploaded file by its public URL.
+   *
+   * Optional so existing storage implementations and test doubles remain compatible.
+   */
+  deleteByUrl?(url: string, options?: UploadOptions): Promise<void>;
 }

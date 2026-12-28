@@ -47,7 +47,6 @@ export interface CreateLeadData {
   name: string | null;
   phone: string;
   email?: string;
-  company?: string;
   tenantId: string;
   campaignId: string;
   batchId: string;

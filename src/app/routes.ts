@@ -100,6 +100,7 @@ export function buildRoutes(c: AppContainer): Router {
       c.authenticate,
       c.authorize,
       c.enforceTenantVerification,
+      c.calls.reviewController,
     ),
   );
   router.use(
@@ -124,6 +125,7 @@ export function buildRoutes(c: AppContainer): Router {
       c.calls.tenantController,
       c.authenticate,
       c.authorize,
+      c.calls.reviewController,
     ),
   );
 

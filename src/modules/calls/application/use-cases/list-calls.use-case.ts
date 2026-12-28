@@ -33,6 +33,11 @@ export class ListCallsUseCase {
       isDeleted: input.isDeleted,
       goalId: input.goalId,
       goalPassed: input.goalPassed,
+      reviewStatus: input.reviewStatus,
+      assignedToId: input.assignedToId,
+      reviewOutcome: input.reviewOutcome,
+      includeUnassignedReReview: input.includeUnassignedReReview,
+      actorUserId: input.actorUserId,
     });
   }
 }

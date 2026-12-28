@@ -57,6 +57,9 @@ describe("Bolna call webhook billing status correctness", () => {
     vi.clearAllMocks();
     repo = {
       updateCallTerminalState: vi.fn().mockResolvedValue(undefined),
+      completeCallAndMaybeQueueReview: vi
+        .fn()
+        .mockResolvedValue({ queuedForReview: false }),
       updateCallStatusAndHistory: vi.fn().mockResolvedValue(undefined),
       updateLeadStatus: vi.fn().mockResolvedValue(undefined),
       updateCallCostBreakdown: vi.fn().mockResolvedValue(undefined),

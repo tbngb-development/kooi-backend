@@ -98,7 +98,6 @@ describe("BatchProcessingWorker lifecycle notifications", () => {
       name: "Aarav Sharma",
       phone: "+919876543210",
       email: null,
-      company: null,
       metadata: {},
     },
     {
@@ -106,7 +105,6 @@ describe("BatchProcessingWorker lifecycle notifications", () => {
       name: "Diya Verma",
       phone: "+919876543211",
       email: null,
-      company: null,
       metadata: {},
     },
   ];

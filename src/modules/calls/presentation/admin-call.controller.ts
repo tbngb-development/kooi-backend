@@ -2,6 +2,7 @@
 
 import type { Request, Response, NextFunction } from "express";
 import type { AuthRequest, TenantAuthContext } from "../../../shared/types";
+import type { IBolnaClientFactory } from "../../../shared/config/external/bolna/bolna-client.factory";
 import type { ListCallsQuery, GetCallStatsQuery } from "./call.schema";
 import { syncBolnaExecutionSchema } from "./call.schema";
 import { sendSuccess } from "../../../shared/utils/response";
@@ -18,6 +19,7 @@ import type { RestoreCallUseCase } from "../application/use-cases/restore-call.u
 import type { SyncBolnaExecutionUseCase } from "../application/use-cases/sync-bolna-execution.use-case";
 import type { ReEvaluateClassifierUseCase } from "../application/use-cases/re-evaluate-classifier.use-case";
 import type { FetchSarvamRecordingUseCase } from "../application/use-cases/fetch-sarvam-recording.use-case";
+import { proxyCallRecording } from "./recording-proxy.helper";
 
 export class AdminCallController {
   constructor(
@@ -29,6 +31,7 @@ export class AdminCallController {
     private readonly archiveCallUseCase: ArchiveCallUseCase,
     private readonly restoreCallUseCase: RestoreCallUseCase,
     private readonly syncBolnaExecutionUseCase: SyncBolnaExecutionUseCase,
+    private readonly bolnaClientFactory: IBolnaClientFactory,
     private readonly reEvaluateClassifierUseCase?: ReEvaluateClassifierUseCase,
     private readonly fetchSarvamRecordingUseCase?: FetchSarvamRecordingUseCase,
   ) {}
@@ -265,6 +268,52 @@ export class AdminCallController {
       });
 
       sendSuccess(res, result, 200, result.message);
+    } catch (err) {
+      next(err);
+    }
+  };
+
+  streamRecording = async (
+    req: Request,
+    res: Response,
+    next: NextFunction,
+  ): Promise<void> => {
+    try {
+      const tenantId = this.resolveTenantId(req);
+      const callId = param(req, "id");
+      const call = await this.getCallDetailsUseCase.execute(tenantId, callId);
+
+      await proxyCallRecording({
+        req,
+        res,
+        next,
+        call,
+        bolnaClientFactory: this.bolnaClientFactory,
+        mode: "inline",
+      });
+    } catch (err) {
+      next(err);
+    }
+  };
+
+  downloadRecording = async (
+    req: Request,
+    res: Response,
+    next: NextFunction,
+  ): Promise<void> => {
+    try {
+      const tenantId = this.resolveTenantId(req);
+      const callId = param(req, "id");
+      const call = await this.getCallDetailsUseCase.execute(tenantId, callId);
+
+      await proxyCallRecording({
+        req,
+        res,
+        next,
+        call,
+        bolnaClientFactory: this.bolnaClientFactory,
+        mode: "attachment",
+      });
     } catch (err) {
       next(err);
     }

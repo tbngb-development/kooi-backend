@@ -6,11 +6,12 @@ import type { DebitWalletForCallUseCase } from "../../../wallet/application/use-
 import type { Logger } from "../../../../shared/logging/logger.interface";
 import { AppError } from "../../../../shared/errors/app.error";
 import { HttpStatus } from "../../../../shared/constants/http-status";
-import type { CallStatus, LeadStatus } from "@prisma/client";
+import type { CallSource, CallStatus, LeadStatus, ReviewStatus } from "@prisma/client";
 import type { InputJsonValue } from "@prisma/client/runtime/library";
 import type { Queue } from "bull";
 import { normalizePhoneNumber } from "../../../leads/domain/rules/phone.rules";
 import type { CallHistoryItem } from "../../../../shared/types/bolna.types";
+import { isBolnaFirstTimeReviewEligible } from "../../domain/rules/call-review.rules";
 
 export interface SyncBolnaExecutionInput {
   callId?: string;
@@ -128,7 +129,9 @@ export class SyncBolnaExecutionUseCase {
       campaignId: string | null;
       leadId: string;
       batchId: string | null;
+      source: CallSource;
       status: CallStatus;
+      endedAt: Date | null;
       callHistory: unknown;
     } | null = null;
 
@@ -148,7 +151,9 @@ export class SyncBolnaExecutionUseCase {
           campaignId: true,
           leadId: true,
           batchId: true,
+          source: true,
           status: true,
+          endedAt: true,
           callHistory: true,
         },
       });
@@ -171,7 +176,9 @@ export class SyncBolnaExecutionUseCase {
           campaignId: true,
           leadId: true,
           batchId: true,
+          source: true,
           status: true,
+          endedAt: true,
           callHistory: true,
         },
       });
@@ -254,7 +261,9 @@ export class SyncBolnaExecutionUseCase {
                 campaignId: true,
                 leadId: true,
                 batchId: true,
+                source: true,
                 status: true,
+                endedAt: true,
                 callHistory: true,
               },
             });
@@ -368,26 +377,74 @@ export class SyncBolnaExecutionUseCase {
       historyList.push(historyEntry);
     }
 
-    // 8. Update Call record with verified ground truth details
-    await prisma.call.update({
-      where: { id: callRecord.id },
-      data: {
-        bolnaCallId: execution.id,
-        status: verifiedCallStatus,
-        duration,
-        cost,
-        recording,
-        transcript,
-        transcriptMessages: transcriptMessages
-          ? (transcriptMessages as unknown as InputJsonValue)
-          : undefined,
-        summary,
-        extractionResult: execution.extracted_data
-          ? (execution.extracted_data as unknown as InputJsonValue)
-          : undefined,
-        callHistory: historyList as unknown as InputJsonValue,
-        endedAt: new Date(),
-      },
+    // 8. Lock the call row, read previous state, persist ground truth details,
+    // and transition reviewStatus null -> PENDING only on first-time eligibility.
+    await prisma.$transaction(async (tx) => {
+      const locked = await tx.$queryRaw<
+        Array<{
+          status: CallStatus;
+          duration: number | null;
+          source: CallSource;
+          campaignId: string | null;
+          reviewStatus: ReviewStatus | null;
+          endedAt: Date | null;
+        }>
+      >`
+        SELECT status, duration, source, "campaignId", "reviewStatus", "endedAt"
+        FROM "Call"
+        WHERE id = ${callRecord.id}
+          AND "tenantId" = ${callRecord.tenantId}
+          AND "isDeleted" = false
+        FOR UPDATE
+      `;
+
+      const prev = locked[0];
+      const shouldQueueReview = prev
+        ? isBolnaFirstTimeReviewEligible({
+            source: prev.source,
+            campaignId: prev.campaignId,
+            prevStatus: prev.status,
+            prevDuration: prev.duration,
+            prevReviewStatus: prev.reviewStatus,
+            nextStatus: verifiedCallStatus,
+            nextDuration: duration,
+          })
+        : false;
+
+      await tx.call.update({
+        where: { id: callRecord.id },
+        data: {
+          bolnaCallId: execution.id,
+          status: verifiedCallStatus,
+          duration,
+          cost,
+          recording,
+          transcript,
+          transcriptMessages: transcriptMessages
+            ? (transcriptMessages as unknown as InputJsonValue)
+            : undefined,
+          summary,
+          extractionResult: execution.extracted_data
+            ? (execution.extracted_data as unknown as InputJsonValue)
+            : undefined,
+          callHistory: historyList as unknown as InputJsonValue,
+          endedAt: prev?.endedAt ?? new Date(),
+        },
+      });
+
+      if (shouldQueueReview) {
+        await tx.call.updateMany({
+          where: {
+            id: callRecord.id,
+            tenantId: callRecord.tenantId,
+            isDeleted: false,
+            reviewStatus: null,
+          },
+          data: {
+            reviewStatus: "PENDING",
+          },
+        });
+      }
     });
 
     // 9. Debit wallet atomically with integer double-entry ledger tracking.

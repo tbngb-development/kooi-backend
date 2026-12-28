@@ -92,6 +92,7 @@ describe("ProcessSarvamWebhookUseCase", () => {
     },
   };
 
+  let inMemoryCalls: AggregateCallCandidate[] = [];
   let inMemoryCall: AggregateCallCandidate | null = null;
   let inMemoryLeadStatus = "CALLING";
 
@@ -100,6 +101,7 @@ describe("ProcessSarvamWebhookUseCase", () => {
 
     process.env.SARVAM_WEBHOOK_SECRET = testSecret;
 
+    inMemoryCalls = [];
     inMemoryCall = null;
     inMemoryLeadStatus = "CALLING";
 
@@ -112,9 +114,23 @@ describe("ProcessSarvamWebhookUseCase", () => {
         return op(mockRepo);
       }),
       findAggregateCall: vi.fn().mockImplementation(async () => inMemoryCall),
+      findCallBySarvamAttemptId: vi
+        .fn()
+        .mockImplementation(
+          async (attemptId: string) =>
+            inMemoryCalls.find((c) => c.sarvamAttemptId === attemptId) ?? null,
+        ),
+      findSarvamCallsForLeadBatch: vi
+        .fn()
+        .mockImplementation(async (lId: string, bId: string) =>
+          inMemoryCalls.filter(
+            (c) =>
+              c.leadId === lId && c.batchId === bId && c.provider === "SARVAM",
+          ),
+        ),
       createAggregateCall: vi.fn().mockImplementation(async (data) => {
-        inMemoryCall = {
-          id: callId,
+        const created: AggregateCallCandidate = {
+          id: inMemoryCalls.length === 0 ? callId : `${callId}-${inMemoryCalls.length + 1}`,
           tenantId: data.tenantId,
           campaignId: data.campaignId,
           batchId: data.batchId,
@@ -133,26 +149,16 @@ describe("ProcessSarvamWebhookUseCase", () => {
           startedAt: data.startedAt ?? null,
           endedAt: data.endedAt ?? null,
           agentNumber: data.agentNumber ?? null,
+          reviewStatus: data.reviewStatus ?? null,
         };
-        return inMemoryCall;
+        inMemoryCalls.push(created);
+        inMemoryCall = created;
+        return created;
       }),
-      updateAggregateCall: vi.fn().mockImplementation(async (_id, data) => {
-        if (!inMemoryCall) return;
-        inMemoryCall = {
-          ...inMemoryCall,
-          status: data.status,
-          sarvamAttemptId: data.sarvamAttemptId,
-          sarvamInteractionId: data.sarvamInteractionId ?? inMemoryCall.sarvamInteractionId,
-          sarvamUserIdentifier: data.sarvamUserIdentifier,
-          callHistory: data.callHistory,
-          duration: data.duration ?? inMemoryCall.duration,
-          startedAt: data.startedAt ?? inMemoryCall.startedAt,
-          endedAt: data.endedAt ?? inMemoryCall.endedAt,
-          transcript: data.transcript ?? inMemoryCall.transcript,
-          transcriptMessages: data.transcriptMessages ?? inMemoryCall.transcriptMessages,
-          extractionResult: data.extractionResult ?? inMemoryCall.extractionResult,
-          agentNumber: data.agentNumber ?? inMemoryCall.agentNumber,
-        };
+      updateAggregateCall: vi.fn().mockImplementation(async (id, data) => {
+        const target = inMemoryCalls.find((c) => c.id === id);
+        if (!target) return;
+        Object.assign(target, data);
       }),
       updateLeadStatus: vi.fn().mockImplementation(async (_leadId, status) => {
         inMemoryLeadStatus = status;
@@ -219,7 +225,7 @@ describe("ProcessSarvamWebhookUseCase", () => {
   });
 
   describe("2. Subsequent Attempts & Multiple Attempts for One Lead", () => {
-    it("appends subsequent attempt to callHistory without creating a duplicate Call row", async () => {
+    it("creates a new Call row for each subsequent attempt with its own single-entry callHistory", async () => {
       // 1st attempt: busy with retry scheduled
       const attempt1: SarvamWebhookAttemptPayload = {
         ...basePayload,
@@ -257,24 +263,186 @@ describe("ProcessSarvamWebhookUseCase", () => {
       const result2 = await useCase.execute(attempt2);
 
       expect(result2.status).toBe("SUCCESS");
-      expect(mockRepo.createAggregateCall).toHaveBeenCalledTimes(1); // STILL only 1 call created!
-      expect(mockRepo.updateAggregateCall).toHaveBeenCalledTimes(1);
+      expect(mockRepo.createAggregateCall).toHaveBeenCalledTimes(2);
+      expect(mockRepo.updateAggregateCall).not.toHaveBeenCalled();
 
-      const history = inMemoryCall?.callHistory as SarvamAttemptHistoryEntry[];
-      expect(history).toHaveLength(2);
-      expect(history[0].attempt_id).toBe("attempt-001");
-      expect(history[0].status).toBe("BUSY");
-      expect(history[1].attempt_id).toBe("attempt-002");
-      expect(history[1].status).toBe("COMPLETED");
+      expect(inMemoryCalls).toHaveLength(2);
+      const [row1, row2] = inMemoryCalls;
 
-      // Aggregate call fields reflect latest attempt
-      expect(inMemoryCall?.status).toBe("COMPLETED");
-      expect(inMemoryCall?.duration).toBe(52);
-      expect(inMemoryCall?.sarvamAttemptId).toBe("attempt-002");
-      expect(inMemoryCall?.transcript).toContain("Hello again Rohan");
+      expect(row1.sarvamAttemptId).toBe("attempt-001");
+      expect(row1.status).toBe("BUSY");
+      expect(row1.reviewStatus).toBeNull();
+      expect(row1.callHistory as SarvamAttemptHistoryEntry[]).toHaveLength(1);
+      expect((row1.callHistory as SarvamAttemptHistoryEntry[])[0].retry_attempt).toBe(0);
+
+      expect(row2.sarvamAttemptId).toBe("attempt-002");
+      expect(row2.status).toBe("COMPLETED");
+      expect(row2.duration).toBe(52);
+      expect(row2.transcript).toContain("Hello again Rohan");
+      expect(row2.reviewStatus).toBe("PENDING");
+      expect(row2.callHistory as SarvamAttemptHistoryEntry[]).toHaveLength(1);
+      expect((row2.callHistory as SarvamAttemptHistoryEntry[])[0].retry_attempt).toBe(1);
 
       // Terminal attempt transitions Lead to CALLED
       expect(inMemoryLeadStatus).toBe("CALLED");
+    });
+
+    it("creates 3 separate rows for busy -> no_answer -> connected with independent review status", async () => {
+      await useCase.execute({
+        ...basePayload,
+        attempt_id: "att-1",
+        retry_attempt: 0,
+        connectivity_status: "busy",
+        completion_status: "failed",
+        next_action_status: "retry",
+        duration: 0,
+        interaction_transcript: null,
+        output_agent_variables: null,
+      });
+      await useCase.execute({
+        ...basePayload,
+        attempt_id: "att-2",
+        retry_attempt: 1,
+        connectivity_status: "no_answer",
+        completion_status: "failed",
+        next_action_status: "retry",
+        duration: 0,
+        interaction_transcript: null,
+        output_agent_variables: null,
+      });
+      await useCase.execute({
+        ...basePayload,
+        attempt_id: "att-3",
+        retry_attempt: 2,
+        connectivity_status: "connected",
+        completion_status: "completed",
+        next_action_status: null,
+        duration: 60,
+      });
+
+      expect(inMemoryCalls).toHaveLength(3);
+      expect(inMemoryCalls.map((c) => c.status)).toEqual([
+        "BUSY",
+        "NO_ANSWER",
+        "COMPLETED",
+      ]);
+      expect(inMemoryCalls.map((c) => c.reviewStatus)).toEqual([
+        null,
+        null,
+        "PENDING",
+      ]);
+      expect(
+        inMemoryCalls.map((c) => (c.callHistory as SarvamAttemptHistoryEntry[]).length),
+      ).toEqual([1, 1, 1]);
+      expect(
+        inMemoryCalls.map((c) => (c.callHistory as SarvamAttemptHistoryEntry[])[0].retry_attempt + 1),
+      ).toEqual([1, 2, 3]);
+    });
+
+    it("saves late older attempt as its own row without moving lead status backwards", async () => {
+      await useCase.execute({
+        ...basePayload,
+        attempt_id: "att-newer",
+        retry_attempt: 1,
+        connectivity_status: "connected",
+        completion_status: "completed",
+        next_action_status: null,
+        duration: 40,
+      });
+      expect(inMemoryLeadStatus).toBe("CALLED");
+
+      await useCase.execute({
+        ...basePayload,
+        attempt_id: "att-older",
+        retry_attempt: 0,
+        connectivity_status: "busy",
+        completion_status: "failed",
+        next_action_status: "retry",
+        duration: 0,
+        interaction_transcript: null,
+      });
+
+      expect(inMemoryCalls).toHaveLength(2);
+      expect(inMemoryLeadStatus).toBe("CALLED");
+    });
+
+    it("ignores redelivery of an attempt_id stored only inside a legacy row's callHistory", async () => {
+      inMemoryCalls.push({
+        id: "legacy-call-1",
+        tenantId,
+        campaignId,
+        batchId,
+        leadId,
+        provider: "SARVAM",
+        status: "COMPLETED",
+        sarvamAttemptId: "legacy-att-2",
+        sarvamInteractionId: "legacy-int-2",
+        sarvamUserIdentifier: userPhoneNumber,
+        duration: 50,
+        recording: null,
+        transcript: "old",
+        transcriptMessages: null,
+        callHistory: [
+          {
+            attempt_id: "legacy-att-1",
+            user_identifier: userPhoneNumber,
+            retry_attempt: 0,
+            connectivity_status: "busy",
+            completion_status: "failed",
+            timestamp: "2026-04-01T10:00:00Z",
+            status: "BUSY",
+          },
+          {
+            attempt_id: "legacy-att-2",
+            user_identifier: userPhoneNumber,
+            retry_attempt: 1,
+            connectivity_status: "connected",
+            completion_status: "completed",
+            timestamp: "2026-04-01T10:05:00Z",
+            status: "COMPLETED",
+          },
+        ],
+        extractionResult: null,
+        startedAt: null,
+        endedAt: null,
+        agentNumber: null,
+      });
+
+      const res = await useCase.execute({
+        ...basePayload,
+        attempt_id: "legacy-att-1",
+        retry_attempt: 0,
+        connectivity_status: "busy",
+        completion_status: "failed",
+      });
+
+      expect(res.status).toBe("IDEMPOTENT_IGNORED");
+      expect(mockRepo.createAggregateCall).not.toHaveBeenCalled();
+    });
+
+    it("queues each connected completed/partial attempt separately for review", async () => {
+      await useCase.execute({
+        ...basePayload,
+        attempt_id: "att-partial",
+        retry_attempt: 0,
+        connectivity_status: "connected",
+        completion_status: "partial",
+        next_action_status: "short_duration_retry",
+        duration: 5,
+      });
+      await useCase.execute({
+        ...basePayload,
+        attempt_id: "att-completed",
+        retry_attempt: 1,
+        connectivity_status: "connected",
+        completion_status: "completed",
+        next_action_status: null,
+        duration: 45,
+      });
+
+      expect(inMemoryCalls).toHaveLength(2);
+      expect(inMemoryCalls[0].reviewStatus).toBe("PENDING");
+      expect(inMemoryCalls[1].reviewStatus).toBe("PENDING");
     });
   });
 
@@ -380,17 +548,18 @@ describe("ProcessSarvamWebhookUseCase", () => {
     });
   });
 
-  describe("5. Missing Optional Fields & Data Protection", () => {
-    it("does not overwrite existing transcript or duration with null values from incomplete webhooks", async () => {
+  describe("5. Missing Optional Fields & Attempt Row Isolation", () => {
+    it("stores each attempt's own fields without overwriting the earlier attempt row", async () => {
       // 1st attempt: has full transcript & duration
       await useCase.execute(basePayload);
-      expect(inMemoryCall?.transcript).toBeTruthy();
-      expect(inMemoryCall?.duration).toBe(45);
+      expect(inMemoryCalls[0].transcript).toBeTruthy();
+      expect(inMemoryCalls[0].duration).toBe(45);
 
       // 2nd attempt: incomplete or missing transcript/duration
       const partialPayload: SarvamWebhookAttemptPayload = {
         ...basePayload,
         attempt_id: "attempt-uuid-002",
+        retry_attempt: 1,
         duration: null,
         interaction_transcript: null,
         output_agent_variables: null,
@@ -399,9 +568,13 @@ describe("ProcessSarvamWebhookUseCase", () => {
 
       await useCase.execute(partialPayload);
 
-      // Verify previous non-null data is preserved on aggregate call
-      expect(inMemoryCall?.transcript).toBeTruthy();
-      expect(inMemoryCall?.duration).toBe(45);
+      // Row 1 remains untouched with its own transcript & duration
+      expect(inMemoryCalls).toHaveLength(2);
+      expect(inMemoryCalls[0].transcript).toBeTruthy();
+      expect(inMemoryCalls[0].duration).toBe(45);
+      // Row 2 holds only its own fields
+      expect(inMemoryCalls[1].transcript).toBeNull();
+      expect(inMemoryCalls[1].duration).toBeNull();
     });
   });
 
@@ -600,20 +773,22 @@ describe("ProcessSarvamWebhookUseCase", () => {
 
     it("does not transition campaign on duplicate idempotent webhook event", async () => {
       // Simulate existing call already has this attempt_id in callHistory
-      vi.mocked(mockRepo.findAggregateCall).mockResolvedValueOnce({
-        id: callId,
-        tenantId,
-        campaignId,
-        batchId,
-        leadId,
-        status: "COMPLETED",
-        callHistory: [
-          {
-            attempt_id: basePayload.attempt_id,
-            status: "COMPLETED",
-          } as SarvamAttemptHistoryEntry,
-        ],
-      } as AggregateCallCandidate);
+      vi.mocked(mockRepo.findSarvamCallsForLeadBatch!).mockResolvedValueOnce([
+        {
+          id: callId,
+          tenantId,
+          campaignId,
+          batchId,
+          leadId,
+          status: "COMPLETED",
+          callHistory: [
+            {
+              attempt_id: basePayload.attempt_id,
+              status: "COMPLETED",
+            } as SarvamAttemptHistoryEntry,
+          ],
+        } as AggregateCallCandidate,
+      ]);
 
       vi.mocked(mockCorrelationService.correlate).mockResolvedValueOnce({
         ...defaultCorrelationSuccess,
@@ -631,6 +806,77 @@ describe("ProcessSarvamWebhookUseCase", () => {
       expect(result.status).toBe("IDEMPOTENT_IGNORED");
       expect(mockRepo.updateCampaignStatus).not.toHaveBeenCalled();
       expect(mockRepo.markCampaignRunningIfActive).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("Timestamp Fallbacks for Not-Connected Attempts", () => {
+    it("falls back startedAt to executed_at while keeping endedAt null when start_datetime/end_datetime are null", async () => {
+      const executedAt = "2026-04-01T11:22:33.000Z";
+      const payload: SarvamWebhookAttemptPayload = {
+        ...basePayload,
+        attempt_id: "attempt-busy-no-start",
+        connectivity_status: "busy",
+        completion_status: "failed",
+        next_action_status: null,
+        duration: null,
+        executed_at: executedAt,
+        start_datetime: null,
+        end_datetime: null,
+      };
+
+      const result = await useCase.execute(payload);
+
+      expect(result.status).toBe("SUCCESS");
+      expect(inMemoryCall?.status).toBe("BUSY");
+      expect(inMemoryCall?.startedAt).toEqual(new Date(executedAt));
+      expect(inMemoryCall?.endedAt).toBeNull();
+    });
+
+    it("falls back startedAt to webhook receipt time when start_datetime and executed_at are missing", async () => {
+      const before = Date.now();
+      const payload: SarvamWebhookAttemptPayload = {
+        ...basePayload,
+        attempt_id: "attempt-no-answer-no-dates",
+        connectivity_status: "no_answer",
+        completion_status: "failed",
+        next_action_status: null,
+        duration: 0,
+        executed_at: null,
+        start_datetime: null,
+        end_datetime: null,
+      };
+
+      const result = await useCase.execute(payload);
+      const after = Date.now();
+
+      expect(result.status).toBe("SUCCESS");
+      expect(inMemoryCall?.status).toBe("NO_ANSWER");
+      expect(inMemoryCall?.startedAt).toBeInstanceOf(Date);
+      expect(inMemoryCall!.startedAt!.getTime()).toBeGreaterThanOrEqual(before);
+      expect(inMemoryCall!.startedAt!.getTime()).toBeLessThanOrEqual(after);
+      expect(inMemoryCall?.endedAt).toBeNull();
+    });
+
+    it("ignores invalid start_datetime strings and falls back cleanly to executed_at", async () => {
+      const executedAt = "2026-04-02T08:15:00.000Z";
+      const payload: SarvamWebhookAttemptPayload = {
+        ...basePayload,
+        attempt_id: "attempt-failed-invalid-start",
+        connectivity_status: "failed",
+        completion_status: "failed",
+        next_action_status: null,
+        duration: 0,
+        executed_at: executedAt,
+        start_datetime: "invalid-date",
+        end_datetime: "invalid-end",
+      };
+
+      const result = await useCase.execute(payload);
+
+      expect(result.status).toBe("SUCCESS");
+      expect(inMemoryCall?.status).toBe("FAILED");
+      expect(inMemoryCall?.startedAt).toEqual(new Date(executedAt));
+      expect(inMemoryCall?.endedAt).toBeNull();
     });
   });
 });

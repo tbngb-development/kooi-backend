@@ -2,6 +2,17 @@ import type { ITenantVoiceProviderService } from "../tenants/application/service
 // modules/calls/container.ts
 
 import { PrismaCallRepository } from "./infrastructure/repositories/prisma-call.repository";
+import { PrismaCallReviewRepository } from "./infrastructure/repositories/prisma-call-review.repository";
+import { AssignCallReviewUseCase } from "./application/use-cases/review/assign-call-review.use-case";
+import { SubmitCallReviewUseCase } from "./application/use-cases/review/submit-call-review.use-case";
+import { RequestCallReReviewUseCase } from "./application/use-cases/review/request-call-re-review.use-case";
+import { ListCallReviewEventsUseCase } from "./application/use-cases/review/list-call-review-events.use-case";
+import { GetCampaignReviewCountsUseCase } from "./application/use-cases/review/get-campaign-review-counts.use-case";
+import { BulkAssignCallReviewsUseCase } from "./application/use-cases/review/bulk-assign-call-reviews.use-case";
+import { BulkReviewCallsUseCase } from "./application/use-cases/review/bulk-review-calls.use-case";
+import { AddCallToReviewUseCase } from "./application/use-cases/review/add-call-to-review.use-case";
+import { BulkAddCallsToReviewUseCase } from "./application/use-cases/review/bulk-add-calls-to-review.use-case";
+import { TenantCallReviewController } from "./presentation/tenant-call-review.controller";
 import { ListCallsUseCase } from "./application/use-cases/list-calls.use-case";
 import { ExportCallsUseCase } from "./application/use-cases/export-calls.use-case";
 import { GetCallUseCase } from "./application/use-cases/get-call.use-case";
@@ -59,6 +70,7 @@ export interface CallModuleDeps {
 export interface CallModule {
   adminController: AdminCallController;
   tenantController: TenantCallController;
+  reviewController: TenantCallReviewController;
   inboundCallerController: InboundCallerMatchController;
   outboundCallController: TenantOutboundCallController;
   useCases: {
@@ -71,10 +83,39 @@ export interface CallModule {
 
 export function buildCallModule(deps: CallModuleDeps): CallModule {
   const callRepo = new PrismaCallRepository();
+  const callReviewRepo = new PrismaCallReviewRepository();
   const leadRepo = new PrismaLeadRepository();
   const assistantRepo = new PrismaAssistantRepository();
   const phoneNumberRepo = new PrismaPhoneNumberRepository();
   const log = deps.logger.child({ module: "call" });
+  const assignCallReview = new AssignCallReviewUseCase(callReviewRepo);
+  const submitCallReview = new SubmitCallReviewUseCase(callReviewRepo);
+  const requestCallReReview = new RequestCallReReviewUseCase(callReviewRepo);
+  const listCallReviewEvents = new ListCallReviewEventsUseCase(callReviewRepo);
+  const getCampaignReviewCounts = new GetCampaignReviewCountsUseCase(
+    callReviewRepo,
+  );
+  const bulkAssignCallReviews = new BulkAssignCallReviewsUseCase(
+    assignCallReview,
+    log,
+  );
+  const bulkReviewCalls = new BulkReviewCallsUseCase(submitCallReview, log);
+  const addCallToReview = new AddCallToReviewUseCase(callReviewRepo);
+  const bulkAddCallsToReview = new BulkAddCallsToReviewUseCase(
+    addCallToReview,
+    log,
+  );
+  const reviewController = new TenantCallReviewController(
+    assignCallReview,
+    submitCallReview,
+    requestCallReReview,
+    listCallReviewEvents,
+    getCampaignReviewCounts,
+    bulkAssignCallReviews,
+    bulkReviewCalls,
+    addCallToReview,
+    bulkAddCallsToReview,
+  );
   const listCalls = new ListCallsUseCase(callRepo);
   const exportCalls = new ExportCallsUseCase(callRepo);
   const getCall = new GetCallUseCase(callRepo);
@@ -183,7 +224,9 @@ export function buildCallModule(deps: CallModuleDeps): CallModule {
       quickDialCall,
       stopCall,
       exportCalls,
+      deps.bolnaClientFactory,
     ),
+    reviewController,
     adminController: new AdminCallController(
       listCalls,
       getCall,
@@ -193,6 +236,7 @@ export function buildCallModule(deps: CallModuleDeps): CallModule {
       archiveCall,
       restoreCall,
       syncBolnaExecution,
+      deps.bolnaClientFactory,
       reEvaluateClassifier,
       fetchSarvamRecording,
     ),

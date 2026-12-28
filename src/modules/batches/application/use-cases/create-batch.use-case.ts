@@ -236,7 +236,6 @@ export class CreateBatchUseCase {
         name: row.name,
         phone: row.phone,
         email: row.email,
-        company: row.company,
         tenantId: input.tenantId,
         campaignId: input.campaignId,
         batchId: batch.id,

@@ -1,4 +1,17 @@
-import { type CallStatus, type CallType, type CallSource, type VoiceProvider } from "@prisma/client";
+import {
+  type CallStatus,
+  type CallType,
+  type CallSource,
+  type ReviewOutcome,
+  type ReviewStatus,
+  type VoiceProvider,
+} from "@prisma/client";
+
+export interface CallReviewUserSummary {
+  id: string;
+  name: string;
+  email: string;
+}
 
 export interface CallGoalResultItem {
   id: string;
@@ -53,6 +66,16 @@ export interface CallEntityData {
   goalPassed?: boolean;
   goalResultCount?: number;
   goalResults?: CallGoalResultItem[];
+  reviewStatus?: ReviewStatus | null;
+  assignedToId?: string | null;
+  assignedById?: string | null;
+  assignedAt?: Date | null;
+  reviewedById?: string | null;
+  reviewedAt?: Date | null;
+  reviewOutcomes?: ReviewOutcome[];
+  reviewNotes?: string | null;
+  assignedTo?: CallReviewUserSummary | null;
+  reviewedBy?: CallReviewUserSummary | null;
 }
 
 export class CallEntity {

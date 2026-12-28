@@ -307,7 +307,6 @@ export class BatchProcessingWorker {
             name: row.name,
             phone: row.phone,
             email: row.email,
-            company: row.company,
             tenantId,
             campaignId,
             batchId,
@@ -427,7 +426,6 @@ export class BatchProcessingWorker {
         phone: l.phone,
         name: l.name,
         email: l.email ?? undefined,
-        company: l.company ?? undefined,
       }));
 
       const campaignVariables =
@@ -760,7 +758,6 @@ export class BatchProcessingWorker {
       phone: l.phone,
       name: l.name,
       email: l.email ?? undefined,
-      company: l.company ?? undefined,
     }));
 
     const agentVariables =

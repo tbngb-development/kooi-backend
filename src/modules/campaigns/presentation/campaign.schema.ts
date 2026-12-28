@@ -2,6 +2,7 @@
 
 import { z } from "zod";
 import { sarvamRetryOnConfigSchema } from "../../sarvam-agents/presentation/admin/admin-sarvam-agent.schema";
+import { validateSarvamCampaignMetadata } from "../domain/rules/sarvam-campaign-validation.rules";
 
 export const bolnaCampaignRetryConfigSchema = z.object({
   enabled: z.boolean(),
@@ -154,6 +155,18 @@ export const createCampaignSchema = z
   })
   .superRefine((data, ctx) => {
     if (data.sarvamAgentId) {
+      const sarvamMetadataIssues = validateSarvamCampaignMetadata({
+        name: data.name,
+        description: data.description,
+      });
+      for (const issue of sarvamMetadataIssues) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: [issue.field],
+          message: issue.message,
+        });
+      }
+
       if (
         data.startTimestamp &&
         new Date(data.startTimestamp).getTime() < Date.now()

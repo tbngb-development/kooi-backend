@@ -1,5 +1,5 @@
 import prisma from "../../../../shared/config/database/prisma";
-import type { Prisma, PrismaClient, CallStatus, LeadStatus, BatchStatus, CampaignStatus, LeadStopReason } from "@prisma/client";
+import { Prisma, type PrismaClient, type CallStatus, type LeadStatus, type BatchStatus, type CampaignStatus, type LeadStopReason, type ReviewStatus, type VoiceProvider } from "@prisma/client";
 import type {
   ISarvamWebhookRepository,
   AggregateCallCandidate,
@@ -29,6 +29,7 @@ const aggregateCallSelect = {
   extractionResult: true,
   startedAt: true,
   endedAt: true,
+  createdAt: true,
   agentNumber: true,
   cost: true,
   platformCost: true,
@@ -39,6 +40,7 @@ const aggregateCallSelect = {
   appliedIncrementSec: true,
   chargedAmount: true,
   goalPassed: true,
+  reviewStatus: true,
 };
 
 type DbCallRow = {
@@ -60,6 +62,7 @@ type DbCallRow = {
   extractionResult: unknown;
   startedAt: Date | null;
   endedAt: Date | null;
+  createdAt: Date;
   agentNumber: string | null;
   cost: number | null;
   platformCost: number | null;
@@ -70,6 +73,7 @@ type DbCallRow = {
   appliedIncrementSec: number | null;
   chargedAmount: number | null;
   goalPassed: boolean;
+  reviewStatus: ReviewStatus | null;
 };
 
 export class PrismaSarvamWebhookRepository implements ISarvamWebhookRepository {
@@ -93,6 +97,12 @@ export class PrismaSarvamWebhookRepository implements ISarvamWebhookRepository {
     }
   }
 
+  getTransactionClient(): Prisma.TransactionClient | undefined {
+    return "$transaction" in this.client
+      ? undefined
+      : (this.client as Prisma.TransactionClient);
+  }
+
   async findAggregateCall(
     leadId: string,
     batchId: string,
@@ -108,6 +118,34 @@ export class PrismaSarvamWebhookRepository implements ISarvamWebhookRepository {
     });
 
     return call ? this.toCandidate(call as DbCallRow) : null;
+  }
+
+  async findCallBySarvamAttemptId(
+    attemptId: string,
+  ): Promise<AggregateCallCandidate | null> {
+    const call = await this.client.call.findFirst({
+      where: { sarvamAttemptId: attemptId },
+      select: aggregateCallSelect,
+    });
+
+    return call ? this.toCandidate(call as DbCallRow) : null;
+  }
+
+  async findSarvamCallsForLeadBatch(
+    leadId: string,
+    batchId: string,
+  ): Promise<AggregateCallCandidate[]> {
+    const calls = await this.client.call.findMany({
+      where: {
+        leadId,
+        batchId,
+        provider: "SARVAM",
+      },
+      orderBy: { createdAt: "asc" },
+      select: aggregateCallSelect,
+    });
+
+    return calls.map((c) => this.toCandidate(c as DbCallRow));
   }
 
   async createAggregateCall(
@@ -144,6 +182,7 @@ export class PrismaSarvamWebhookRepository implements ISarvamWebhookRepository {
         appliedIncrementSec: data.appliedIncrementSec ?? null,
         chargedAmount: data.chargedAmount ?? null,
         goalPassed: data.goalPassed ?? false,
+        reviewStatus: data.reviewStatus ?? null,
       },
       select: aggregateCallSelect,
     });
@@ -189,6 +228,24 @@ export class PrismaSarvamWebhookRepository implements ISarvamWebhookRepository {
         ...(data.goalPassed !== undefined ? { goalPassed: data.goalPassed } : {}),
       },
     });
+  }
+
+  async markCallPendingReviewIfUnset(
+    tenantId: string,
+    callId: string,
+  ): Promise<boolean> {
+    const result = await this.client.call.updateMany({
+      where: {
+        id: callId,
+        tenantId,
+        isDeleted: false,
+        reviewStatus: null,
+      },
+      data: {
+        reviewStatus: "PENDING",
+      },
+    });
+    return result.count > 0;
   }
 
   async updateLeadStatus(leadId: string, status: LeadStatus): Promise<void> {
@@ -361,7 +418,18 @@ export class PrismaSarvamWebhookRepository implements ISarvamWebhookRepository {
 
   async getCallsInBatch(
     batchId: string,
-  ): Promise<Array<{ id: string; status: CallStatus; callHistory: unknown }>> {
+  ): Promise<
+    Array<{
+      id: string;
+      leadId: string;
+      provider: VoiceProvider | null;
+      status: CallStatus;
+      sarvamAttemptId: string | null;
+      callHistory: unknown;
+      startedAt: Date | null;
+      createdAt: Date;
+    }>
+  > {
     const calls = await this.client.call.findMany({
       where: {
         batchId,
@@ -369,8 +437,13 @@ export class PrismaSarvamWebhookRepository implements ISarvamWebhookRepository {
       },
       select: {
         id: true,
+        leadId: true,
+        provider: true,
         status: true,
+        sarvamAttemptId: true,
         callHistory: true,
+        startedAt: true,
+        createdAt: true,
       },
     });
     return calls;
@@ -480,6 +553,7 @@ export class PrismaSarvamWebhookRepository implements ISarvamWebhookRepository {
       extractionResult: row.extractionResult,
       startedAt: row.startedAt,
       endedAt: row.endedAt,
+      createdAt: row.createdAt,
       agentNumber: row.agentNumber,
       cost: row.cost,
       platformCost: row.platformCost,
@@ -490,6 +564,7 @@ export class PrismaSarvamWebhookRepository implements ISarvamWebhookRepository {
       appliedIncrementSec: row.appliedIncrementSec,
       chargedAmount: row.chargedAmount,
       goalPassed: row.goalPassed,
+      reviewStatus: row.reviewStatus,
     };
   }
 }

@@ -231,15 +231,50 @@ describe("Phase 4: Sarvam Webhook Goal Evaluation Suite", () => {
     expect(inMemoryCall?.goalPassed).toBe(false);
   });
 
-  it("preserves goalPassed: true across retries when earlier attempt met a goal", async () => {
-    // Attempt 1 passes goal-1
+  it("tracks goalPassed and CallGoalResults independently per attempt row", async () => {
+    const createdCalls: AggregateCallCandidate[] = [];
+    vi.mocked(mockRepo.createAggregateCall).mockImplementation(async (data) => {
+      const created: AggregateCallCandidate = {
+        id: `${callId}-${createdCalls.length + 1}`,
+        tenantId: data.tenantId,
+        campaignId: data.campaignId,
+        batchId: data.batchId,
+        leadId: data.leadId,
+        provider: data.provider,
+        status: data.status,
+        sarvamAttemptId: data.sarvamAttemptId,
+        sarvamInteractionId: data.sarvamInteractionId ?? null,
+        sarvamUserIdentifier: data.sarvamUserIdentifier,
+        duration: data.duration ?? null,
+        recording: null,
+        transcript: data.transcript ?? null,
+        transcriptMessages: data.transcriptMessages ?? null,
+        callHistory: data.callHistory,
+        extractionResult: data.extractionResult ?? null,
+        startedAt: data.startedAt ?? null,
+        endedAt: data.endedAt ?? null,
+        agentNumber: data.agentNumber ?? null,
+        goalPassed: data.goalPassed ?? false,
+      };
+      createdCalls.push(created);
+      inMemoryCall = created;
+      return created;
+    });
+    vi.mocked(mockRepo.markCallGoalPassed).mockImplementation(async (cId: string) => {
+      const target = createdCalls.find((c) => c.id === cId);
+      if (target) target.goalPassed = true;
+    });
+    (mockRepo as any).findSarvamCallsForLeadBatch = vi.fn().mockImplementation(async () => createdCalls);
+
+    // Attempt 1 passes both goals
     await useCase.execute(basePayload);
-    expect(inMemoryCall?.goalPassed).toBe(true);
+    expect(createdCalls[0].goalPassed).toBe(true);
 
     // Attempt 2 fails all goals
     const attempt2Payload = {
       ...basePayload,
       attempt_id: "attempt-uuid-002",
+      retry_attempt: 1,
       output_agent_variables: {
         customer_interest: "not_interested",
         budget_match: "no",
@@ -248,9 +283,12 @@ describe("Phase 4: Sarvam Webhook Goal Evaluation Suite", () => {
 
     await useCase.execute(attempt2Payload);
 
-    // Call still has goalPassed: true!
-    expect(inMemoryCall?.goalPassed).toBe(true);
-    // Recorded goal results from attempt 1 remain intact!
-    expect(recordedGoalResults).toHaveLength(2);
+    expect(createdCalls).toHaveLength(2);
+    // Attempt 1 row still has goalPassed: true and its own 2 goal results
+    expect(createdCalls[0].goalPassed).toBe(true);
+    expect(recordedGoalResults.filter((r) => r.callId === createdCalls[0].id)).toHaveLength(2);
+    // Attempt 2 row independently has goalPassed: false and 0 goal results
+    expect(createdCalls[1].goalPassed).toBe(false);
+    expect(recordedGoalResults.filter((r) => r.callId === createdCalls[1].id)).toHaveLength(0);
   });
 });

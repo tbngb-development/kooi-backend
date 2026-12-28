@@ -1,4 +1,4 @@
-import type { CallStatus, LeadStatus } from "@prisma/client";
+import { Prisma, type CallStatus, type LeadStatus } from "@prisma/client";
 import type { Queue } from "bull";
 import { AppError } from "../../../../shared/errors/app.error";
 import { UnauthorizedError } from "../../../../shared/errors/unauthorized.error";
@@ -22,6 +22,15 @@ import type {
   DebitCallResult,
 } from "../../../wallet/application/use-cases/debit-wallet.use-case";
 import { getQueue } from "../../../../shared/config/external/queue/queue.factory";
+import { isSarvamAttemptEligible } from "../../../calls/domain/rules/call-review.rules";
+import {
+  buildSarvamCallBillingIdempotencyKey,
+  extractRetryAttemptNumber,
+  getAttemptTimestampMs,
+  inspectExistingSarvamAttempts,
+  parseValidDate,
+  shouldUpdateLeadStatusForAttempt,
+} from "../../domain/rules/sarvam-attempt.rules";
 
 export interface ProcessSarvamWebhookResult {
   status: "SUCCESS" | "IDEMPOTENT_IGNORED" | "CORRELATION_REJECTED";
@@ -56,9 +65,10 @@ export class ProcessSarvamWebhookUseCase {
    * 1. Authenticates webhook (dual verification via metadata secret + optional header).
    * 2. Correlates Campaign, Batch, Lead via Phase 3 correlation layer.
    * 3. Uses PostgreSQL transaction advisory lock to guarantee concurrency safety.
-   * 4. Enforces attempt-level idempotency via attempt_id in callHistory.
-   * 5. Maintains one aggregate Call per Lead per Campaign, updating fields and history.
-   * 6. Updates Lead status according to retryable vs terminal attempt.
+   * 4. Enforces attempt-level idempotency via sarvamAttemptId and legacy callHistory.
+   * 5. Creates a new Call row for every new attempt_id (never mutating earlier rows).
+   * 6. Debits wallet atomically inside the same transaction with an attempt-scoped key.
+   * 7. Updates Lead status only if this attempt is not older than existing attempts.
    */
   async execute(
     payload: unknown,
@@ -126,184 +136,125 @@ export class ProcessSarvamWebhookUseCase {
 
     // 4. Concurrency lock serialized on (leadId, batchId)
     const lockKey = `sarvam-call:${lead.id}:${batch.id}`;
+    let didCommitTransactionalDebit = false;
+    let pendingRecordingJob: {
+      callId: string;
+      tenantId: string;
+      attemptId: string;
+      interactionId: string;
+    } | null = null;
 
-    const result = await this.webhookRepo.executeInAdvisoryLock<ProcessSarvamWebhookResult>(
-      lockKey,
-      async (txRepo) => {
-        const existingCall = await txRepo.findAggregateCall(
-          lead.id,
-          batch.id,
-        );
+    let result: ProcessSarvamWebhookResult;
+    try {
+      result = await this.webhookRepo.executeInAdvisoryLock<ProcessSarvamWebhookResult>(
+        lockKey,
+        async (txRepo) => {
+          const [existingByAttemptId, existingCallsForLeadBatch] =
+            await Promise.all([
+              typeof txRepo.findCallBySarvamAttemptId === "function"
+                ? txRepo.findCallBySarvamAttemptId(p.attempt_id)
+                : Promise.resolve(null),
+              typeof txRepo.findSarvamCallsForLeadBatch === "function"
+                ? txRepo.findSarvamCallsForLeadBatch(lead.id, batch.id)
+                : txRepo
+                    .findAggregateCall(lead.id, batch.id)
+                    .then((c) => (c ? [c] : [])),
+            ]);
 
-        // 5. Idempotency check: attempt_id already in history
-        const existingHistory =
-          (existingCall?.callHistory as SarvamAttemptHistoryEntry[]) || [];
-
-        const isDuplicate = existingHistory.some(
-          (entry) => entry.attempt_id === p.attempt_id,
-        );
-
-        if (isDuplicate) {
-          this.logger?.info("Sarvam attempt ignored idempotently", {
-            action: "webhook.sarvam.idempotent_duplicate",
-            attemptId: p.attempt_id,
-            callId: existingCall?.id,
-          });
-
-          return {
-            status: "IDEMPOTENT_IGNORED" as const,
-            attemptId: p.attempt_id,
-            callId: existingCall?.id,
-          };
-        }
-
-        // 6. Format attempt history entry
-        const turns = p.interaction_transcript ?? [];
-        const formattedTranscript =
-          turns.length > 0
-            ? turns
-                .map(
-                  (t) =>
-                    `${t.role === "agent" ? "Agent" : "User"}: ${t.en_text || t.text || ""}`,
-                )
-                .join("\n")
-            : null;
-
-        const startedAt = p.start_datetime ? new Date(p.start_datetime) : null;
-        const endedAt = p.end_datetime ? new Date(p.end_datetime) : null;
-        const executedAt = p.executed_at ?? new Date().toISOString();
-
-        const attemptDisposition = this.mapAttemptDisposition(p);
-
-        const attemptEntry: SarvamAttemptHistoryEntry = {
-          attempt_id: p.attempt_id,
-          interaction_id: p.interaction_id ?? null,
-          user_identifier: p.user_identifier,
-          retry_attempt:
-            typeof p.retry_attempt === "number" ? p.retry_attempt : 0,
-          connectivity_status: p.connectivity_status ?? null,
-          completion_status: p.completion_status,
-          next_action_status: p.next_action_status ?? null,
-          failure_reason: p.failure_reason ?? null,
-          duration:
-            typeof p.duration === "number" ? Math.round(p.duration) : null,
-          executed_at: p.executed_at ?? null,
-          start_datetime: p.start_datetime ?? null,
-          end_datetime: p.end_datetime ?? null,
-          timestamp: executedAt,
-          status: attemptDisposition,
-          initial_agent_variables: p.initial_agent_variables ?? null,
-          final_agent_variables: p.final_agent_variables ?? null,
-          output_agent_variables: p.output_agent_variables ?? null,
-          transcript: formattedTranscript,
-          metadata: p.metadata ?? null,
-          chargedAmount: 0,
-          billableSeconds: 0,
-          platformCost: null,
-        };
-
-        // 7. Determine aggregate Call status and Lead status
-        const aggregateCallStatus = this.mapAggregateCallStatus(p);
-        const targetLeadStatus = this.mapLeadStatus(p);
-
-        const isConnected = p.connectivity_status?.toLowerCase() === "connected";
-        const attemptDurationSec =
-          typeof p.duration === "number" ? Math.round(p.duration) : 0;
-        const isBillable = isConnected && attemptDurationSec > 0;
-
-        // eslint-disable-next-line no-useless-assignment
-        let finalCallId = existingCall?.id;
-        let debitResult: DebitCallResult | null = null;
-        let attemptPlatformCostPaisa: number | null = null;
-
-        if (existingCall) {
-          finalCallId = existingCall.id;
-
-          if (isBillable && this.debitWalletForCall) {
-            try {
-              debitResult = await this.debitWalletForCall.execute({
-                tenantId,
-                callId: finalCallId,
-                callAttemptId: p.attempt_id,
-                durationSec: attemptDurationSec,
-              });
-
-              if (debitResult && (this.sarvamCostPerMinutePaisa ?? 0) > 0) {
-                attemptPlatformCostPaisa = Math.ceil(
-                  (debitResult.billableSeconds / 60) *
-                    this.sarvamCostPerMinutePaisa!,
-                );
-              }
-            } catch (debitErr) {
-              this.logger?.error("Wallet debit failed for Sarvam attempt", debitErr, {
-                action: "webhook.sarvam.debit_failed",
-                callId: finalCallId,
-                attemptId: p.attempt_id,
-                tenantId,
-                durationSec: attemptDurationSec,
-              });
-            }
+          const existingCalls = [...existingCallsForLeadBatch];
+          if (
+            existingByAttemptId &&
+            !existingCalls.some((c) => c.id === existingByAttemptId.id)
+          ) {
+            existingCalls.push(existingByAttemptId);
           }
 
-          attemptEntry.chargedAmount = debitResult ? debitResult.amountPaisa : 0;
-          attemptEntry.billableSeconds = debitResult ? debitResult.billableSeconds : 0;
-          attemptEntry.platformCost = attemptPlatformCostPaisa;
+          // 5. Idempotency check: attempt_id already stored on any row's sarvamAttemptId
+          // or inside any existing row's callHistory (including legacy multi-attempt rows).
+          const inspection = inspectExistingSarvamAttempts(
+            existingCalls,
+            p.attempt_id,
+          );
 
-          const updatedHistory = [...existingHistory, attemptEntry];
-          const priorCharged = existingCall.chargedAmount ?? 0;
-          const priorBillable = existingCall.billableSeconds ?? 0;
-          const priorPlatform = existingCall.platformCost ?? 0;
+          if (inspection.isDuplicateAttempt) {
+            this.logger?.info("Sarvam attempt ignored idempotently", {
+              action: "webhook.sarvam.idempotent_duplicate",
+              attemptId: p.attempt_id,
+              callId: inspection.duplicateCallId,
+            });
 
-          const updatedChargedAmount = debitResult
-            ? priorCharged + debitResult.amountPaisa
-            : existingCall.chargedAmount;
+            return {
+              status: "IDEMPOTENT_IGNORED" as const,
+              attemptId: p.attempt_id,
+              callId: inspection.duplicateCallId,
+            };
+          }
 
-          const updatedBillableSeconds = debitResult
-            ? priorBillable + debitResult.billableSeconds
-            : existingCall.billableSeconds;
+          // 6. Format single-attempt history entry
+          const turns = p.interaction_transcript ?? [];
+          const formattedTranscript =
+            turns.length > 0
+              ? turns
+                  .map(
+                    (t) =>
+                      `${t.role === "agent" ? "Agent" : "User"}: ${t.en_text || t.text || ""}`,
+                  )
+                  .join("\n")
+              : null;
 
-          const updatedPlatformCost =
-            attemptPlatformCostPaisa !== null
-              ? (existingCall.platformCost !== null && existingCall.platformCost !== undefined
-                  ? priorPlatform + attemptPlatformCostPaisa
-                  : attemptPlatformCostPaisa)
-              : existingCall.platformCost;
+          const receivedAt = new Date();
+          const executedAtDate = parseValidDate(p.executed_at);
+          const startedAt =
+            parseValidDate(p.start_datetime) ?? executedAtDate ?? receivedAt;
+          const endedAt = parseValidDate(p.end_datetime);
+          const executedAt = executedAtDate
+            ? executedAtDate.toISOString()
+            : receivedAt.toISOString();
+          const retryAttempt = extractRetryAttemptNumber(p.retry_attempt);
 
-          await txRepo.updateAggregateCall(existingCall.id, {
-            status: aggregateCallStatus,
-            sarvamAttemptId: p.attempt_id,
-            sarvamInteractionId:
-              p.interaction_id ?? existingCall.sarvamInteractionId ?? undefined,
-            sarvamUserIdentifier: p.user_identifier,
-            callHistory: updatedHistory,
-            agentNumber: p.agent_phone_number ?? existingCall.agentNumber,
+          const attemptDisposition = this.mapAttemptDisposition(p);
+
+          const attemptEntry: SarvamAttemptHistoryEntry = {
+            attempt_id: p.attempt_id,
+            interaction_id: p.interaction_id ?? null,
+            user_identifier: p.user_identifier,
+            retry_attempt: retryAttempt,
+            connectivity_status: p.connectivity_status ?? null,
+            completion_status: p.completion_status,
+            next_action_status: p.next_action_status ?? null,
+            failure_reason: p.failure_reason ?? null,
             duration:
-              typeof p.duration === "number"
-                ? Math.round(p.duration)
-                : existingCall.duration,
-            startedAt: startedAt ?? existingCall.startedAt,
-            endedAt: endedAt ?? existingCall.endedAt,
-            transcript: formattedTranscript ?? existingCall.transcript,
-            transcriptMessages:
-              p.interaction_transcript ?? existingCall.transcriptMessages,
-            extractionResult:
-              p.output_agent_variables ??
-              p.final_agent_variables ??
-              existingCall.extractionResult,
-            ...(debitResult
-              ? {
-                  chargedAmount: updatedChargedAmount ?? undefined,
-                  billableSeconds: updatedBillableSeconds ?? undefined,
-                  platformCost: updatedPlatformCost,
-                  planVersionId: debitResult.planVersionId,
-                  appliedRate: debitResult.appliedRate,
-                  appliedMinSec: debitResult.appliedMinSec,
-                  appliedIncrementSec: debitResult.appliedIncrementSec,
-                }
-              : {}),
-          });
-        } else {
-          // Initial attempt for this Lead and Campaign
+              typeof p.duration === "number" ? Math.round(p.duration) : null,
+            executed_at: p.executed_at ?? null,
+            start_datetime: p.start_datetime ?? null,
+            end_datetime: p.end_datetime ?? null,
+            timestamp: executedAt,
+            status: attemptDisposition,
+            initial_agent_variables: p.initial_agent_variables ?? null,
+            final_agent_variables: p.final_agent_variables ?? null,
+            output_agent_variables: p.output_agent_variables ?? null,
+            transcript: formattedTranscript,
+            metadata: p.metadata ?? null,
+            chargedAmount: 0,
+            billableSeconds: 0,
+            platformCost: null,
+          };
+
+          // 7. Determine this attempt row's Call status and Lead status
+          const attemptCallStatus = this.mapAggregateCallStatus(p);
+          const targetLeadStatus = this.mapLeadStatus(p);
+
+          const isConnected = p.connectivity_status?.toLowerCase() === "connected";
+          const attemptDurationSec =
+            typeof p.duration === "number" ? Math.round(p.duration) : 0;
+          const isBillable = isConnected && attemptDurationSec > 0;
+
+          // Each connected attempt with completed/partial enters the review queue separately.
+          const shouldQueueReview =
+            Boolean(campaign.id) &&
+            isSarvamAttemptEligible(p.connectivity_status, p.completion_status);
+
+          // Always create a new Call row for every new attempt_id.
           const newCall = await txRepo.createAggregateCall({
             tenantId,
             campaignId: campaign.id,
@@ -311,7 +262,7 @@ export class ProcessSarvamWebhookUseCase {
             leadId: lead.id,
             sarvamAgentId: campaign.sarvamAgentId,
             provider: "SARVAM",
-            status: aggregateCallStatus,
+            status: attemptCallStatus,
             sarvamAttemptId: p.attempt_id,
             sarvamInteractionId: p.interaction_id ?? null,
             sarvamUserIdentifier: p.user_identifier,
@@ -324,245 +275,340 @@ export class ProcessSarvamWebhookUseCase {
             transcriptMessages: p.interaction_transcript ?? null,
             extractionResult:
               p.output_agent_variables ?? p.final_agent_variables ?? null,
+            reviewStatus: shouldQueueReview ? "PENDING" : null,
           });
 
-          finalCallId = newCall.id;
+          const finalCallId = newCall.id;
+          let debitResult: DebitCallResult | null = null;
+          let attemptPlatformCostPaisa: number | null = null;
 
           if (isBillable && this.debitWalletForCall && finalCallId) {
-            try {
-              debitResult = await this.debitWalletForCall.execute({
-                tenantId,
-                callId: finalCallId,
-                callAttemptId: p.attempt_id,
-                durationSec: attemptDurationSec,
-              });
+            const billingIdempotencyKey = buildSarvamCallBillingIdempotencyKey(
+              tenantId,
+              p.attempt_id,
+            );
+            const txClient = txRepo.getTransactionClient?.();
 
-              if (debitResult && (this.sarvamCostPerMinutePaisa ?? 0) > 0) {
-                attemptPlatformCostPaisa = Math.ceil(
-                  (debitResult.billableSeconds / 60) *
-                    this.sarvamCostPerMinutePaisa!,
+            if (
+              txClient &&
+              typeof this.debitWalletForCall.executeInTransaction === "function"
+            ) {
+              // Run debit inside the same PostgreSQL transaction as Call creation
+              // so rollback undoes both and redelivery creates one linked debit.
+              debitResult = await this.debitWalletForCall.executeInTransaction(
+                txClient,
+                {
+                  tenantId,
+                  callId: finalCallId,
+                  callAttemptId: p.attempt_id,
+                  idempotencyKey: billingIdempotencyKey,
+                  durationSec: attemptDurationSec,
+                },
+              );
+              didCommitTransactionalDebit = Boolean(debitResult);
+            } else {
+              try {
+                debitResult = await this.debitWalletForCall.execute({
+                  tenantId,
+                  callId: finalCallId,
+                  callAttemptId: p.attempt_id,
+                  idempotencyKey: billingIdempotencyKey,
+                  durationSec: attemptDurationSec,
+                });
+              } catch (debitErr) {
+                this.logger?.error(
+                  "Wallet debit failed for Sarvam attempt",
+                  debitErr,
+                  {
+                    action: "webhook.sarvam.debit_failed",
+                    callId: finalCallId,
+                    attemptId: p.attempt_id,
+                    tenantId,
+                    durationSec: attemptDurationSec,
+                  },
                 );
               }
+            }
 
-              attemptEntry.chargedAmount = debitResult ? debitResult.amountPaisa : 0;
-              attemptEntry.billableSeconds = debitResult ? debitResult.billableSeconds : 0;
-              attemptEntry.platformCost = attemptPlatformCostPaisa;
+            if (debitResult && (this.sarvamCostPerMinutePaisa ?? 0) > 0) {
+              attemptPlatformCostPaisa = Math.ceil(
+                (debitResult.billableSeconds / 60) *
+                  this.sarvamCostPerMinutePaisa!,
+              );
+            }
 
-              if (debitResult) {
-                await txRepo.updateAggregateCall(finalCallId, {
-                  status: aggregateCallStatus,
-                  sarvamAttemptId: p.attempt_id,
-                  sarvamInteractionId: p.interaction_id ?? undefined,
-                  sarvamUserIdentifier: p.user_identifier,
-                  callHistory: [attemptEntry],
-                  chargedAmount: debitResult.amountPaisa,
-                  billableSeconds: debitResult.billableSeconds,
-                  platformCost: attemptPlatformCostPaisa,
-                  planVersionId: debitResult.planVersionId,
-                  appliedRate: debitResult.appliedRate,
-                  appliedMinSec: debitResult.appliedMinSec,
-                  appliedIncrementSec: debitResult.appliedIncrementSec,
-                });
-              }
-            } catch (debitErr) {
-              this.logger?.error("Wallet debit failed for initial Sarvam attempt", debitErr, {
-                action: "webhook.sarvam.debit_failed",
-                callId: finalCallId,
-                attemptId: p.attempt_id,
-                tenantId,
-                durationSec: attemptDurationSec,
+            attemptEntry.chargedAmount = debitResult ? debitResult.amountPaisa : 0;
+            attemptEntry.billableSeconds = debitResult
+              ? debitResult.billableSeconds
+              : 0;
+            attemptEntry.platformCost = attemptPlatformCostPaisa;
+
+            if (debitResult) {
+              await txRepo.updateAggregateCall(finalCallId, {
+                status: attemptCallStatus,
+                sarvamAttemptId: p.attempt_id,
+                sarvamInteractionId: p.interaction_id ?? undefined,
+                sarvamUserIdentifier: p.user_identifier,
+                callHistory: [attemptEntry],
+                chargedAmount: debitResult.amountPaisa,
+                billableSeconds: debitResult.billableSeconds,
+                platformCost: attemptPlatformCostPaisa,
+                planVersionId: debitResult.planVersionId,
+                appliedRate: debitResult.appliedRate,
+                appliedMinSec: debitResult.appliedMinSec,
+                appliedIncrementSec: debitResult.appliedIncrementSec,
               });
             }
           }
-        }
 
-        // 8. Resolve Sarvam Agent and match output variables dynamically
-        let matchedOutputVariables: Array<{ key: string; value: unknown }> = [];
+          // 8. Resolve Sarvam Agent and match output variables dynamically
+          let matchedOutputVariables: Array<{ key: string; value: unknown }> = [];
 
-        if (campaign.sarvamAgentId) {
-          const agentConfig = await txRepo.findSarvamAgentForTenant(
-            campaign.sarvamAgentId,
-            tenantId,
-          );
-
-          if (!agentConfig) {
-            this.logger?.warn("Sarvam agent configuration not found or tenant unauthorized", {
-              action: "webhook.sarvam.agent_not_found",
-              sarvamAgentId: campaign.sarvamAgentId,
+          if (campaign.sarvamAgentId) {
+            const agentConfig = await txRepo.findSarvamAgentForTenant(
+              campaign.sarvamAgentId,
               tenantId,
-            });
-          } else {
-            matchedOutputVariables = this.extractMatchedOutputVariables(
-              agentConfig.outputVariables,
-              p.output_agent_variables,
             );
 
-            this.logger?.info("Sarvam output variables evaluated", {
-              action: "webhook.sarvam.output_variables_evaluated",
-              configuredCount: Array.isArray(agentConfig.outputVariables)
-                ? agentConfig.outputVariables.length
-                : 0,
+            if (!agentConfig) {
+              this.logger?.warn("Sarvam agent configuration not found or tenant unauthorized", {
+                action: "webhook.sarvam.agent_not_found",
+                sarvamAgentId: campaign.sarvamAgentId,
+                tenantId,
+              });
+            } else {
+              matchedOutputVariables = this.extractMatchedOutputVariables(
+                agentConfig.outputVariables,
+                p.output_agent_variables,
+              );
+
+              this.logger?.info("Sarvam output variables evaluated", {
+                action: "webhook.sarvam.output_variables_evaluated",
+                configuredCount: Array.isArray(agentConfig.outputVariables)
+                  ? agentConfig.outputVariables.length
+                  : 0,
+                matchedCount: matchedOutputVariables.length,
+              });
+            }
+          } else {
+            this.logger?.info("Campaign has no sarvamAgentId, skipping output variable extraction", {
+              action: "webhook.sarvam.no_agent_id",
+              campaignId: campaign.id,
+            });
+          }
+
+          // 9. Persist matching output variables in CallAnalysis for this attempt row
+          if (matchedOutputVariables.length > 0) {
+            await txRepo.upsertCallAnalysisOutputVariables(
+              finalCallId,
+              tenantId,
+              matchedOutputVariables,
+            );
+
+            this.logger?.info("CallAnalysis output variables persisted successfully", {
+              action: "webhook.sarvam.call_analysis_persisted",
+              callId: finalCallId,
               matchedCount: matchedOutputVariables.length,
             });
           }
-        } else {
-          this.logger?.info("Campaign has no sarvamAgentId, skipping output variable extraction", {
-            action: "webhook.sarvam.no_agent_id",
-            campaignId: campaign.id,
-          });
-        }
 
-        // 9. Persist matching output variables in CallAnalysis
-        if (matchedOutputVariables.length > 0) {
-          await txRepo.upsertCallAnalysisOutputVariables(
-            finalCallId!,
-            tenantId,
-            matchedOutputVariables,
-          );
+          // 9.5. Evaluate Campaign Goals for this attempt row
+          const connectivityStatus = (p.connectivity_status ?? "").toLowerCase();
+          const completionStatus = (p.completion_status ?? "").toLowerCase();
+          const isGoalEligible =
+            connectivityStatus === "connected" &&
+            (completionStatus === "completed" || completionStatus === "partial") &&
+            p.output_agent_variables !== null &&
+            typeof p.output_agent_variables === "object";
 
-          this.logger?.info("CallAnalysis output variables persisted successfully", {
-            action: "webhook.sarvam.call_analysis_persisted",
-            callId: finalCallId,
-            matchedCount: matchedOutputVariables.length,
-          });
-        }
+          if (isGoalEligible && campaign.id && finalCallId) {
+            const campaignGoals = await txRepo.findCampaignGoals(campaign.id);
+            if (campaignGoals.length > 0) {
+              const matchedGoals: Array<{ campaignGoalId: string; attemptId: string }> = [];
+              const outputVars = p.output_agent_variables as Record<string, unknown>;
 
-        // 9.5. Evaluate Campaign Goals
-        const connectivityStatus = (p.connectivity_status ?? "").toLowerCase();
-        const completionStatus = (p.completion_status ?? "").toLowerCase();
-        const isGoalEligible =
-          connectivityStatus === "connected" &&
-          (completionStatus === "completed" || completionStatus === "partial") &&
-          p.output_agent_variables !== null &&
-          typeof p.output_agent_variables === "object";
+              for (const goal of campaignGoals) {
+                const rawVal = outputVars[goal.outputVariableName];
+                if (typeof rawVal === "string" && rawVal === goal.expectedValue) {
+                  matchedGoals.push({
+                    campaignGoalId: goal.id,
+                    attemptId: p.attempt_id,
+                  });
+                }
+              }
 
-        if (isGoalEligible && campaign.id && finalCallId) {
-          const campaignGoals = await txRepo.findCampaignGoals(campaign.id);
-          if (campaignGoals.length > 0) {
-            const matchedGoals: Array<{ campaignGoalId: string; attemptId: string }> = [];
-            const outputVars = p.output_agent_variables as Record<string, unknown>;
+              if (matchedGoals.length > 0) {
+                await txRepo.upsertCallGoalResults(finalCallId, matchedGoals);
+                await txRepo.markCallGoalPassed(finalCallId);
 
-            for (const goal of campaignGoals) {
-              const rawVal = outputVars[goal.outputVariableName];
-              if (typeof rawVal === "string" && rawVal === goal.expectedValue) {
-                matchedGoals.push({
-                  campaignGoalId: goal.id,
+                this.logger?.info("Campaign goals matched and recorded", {
+                  action: "webhook.sarvam.goals_matched",
+                  callId: finalCallId,
                   attemptId: p.attempt_id,
+                  matchedCount: matchedGoals.length,
                 });
               }
             }
-
-            if (matchedGoals.length > 0) {
-              await txRepo.upsertCallGoalResults(finalCallId, matchedGoals);
-              await txRepo.markCallGoalPassed(finalCallId);
-
-              this.logger?.info("Campaign goals matched and recorded", {
-                action: "webhook.sarvam.goals_matched",
-                callId: finalCallId,
-                attemptId: p.attempt_id,
-                matchedCount: matchedGoals.length,
-              });
-            }
           }
-        }
 
-        // 10. Update Lead status
-        await txRepo.updateLeadStatus(lead.id, targetLeadStatus);
+          // 10. Update Lead status ONLY if this attempt is not older than existing attempts
+          const incomingTimestampMs = getAttemptTimestampMs(attemptEntry, startedAt);
+          const shouldUpdateLeadStatus = shouldUpdateLeadStatusForAttempt(
+            retryAttempt,
+            incomingTimestampMs,
+            inspection.maxRetryAttempt,
+            inspection.maxTimestampMs,
+          );
 
-        // 10b. Transition Campaign from DRAFT to RUNNING on first valid call webhook event regardless of call outcome
-        if (campaign.status === "DRAFT") {
-          const started = await txRepo.markCampaignRunningIfActive(campaign.id);
-          if (!started) {
-            // Enforcement may have finalized the campaign after correlation
-            // read DRAFT; never reopen it from a late attempt webhook.
-            this.logger?.warn("Ignored campaign start on finalized campaign", {
-              action: "webhook.sarvam.campaign_start_ignored",
-              campaignId: campaign.id,
-              tenantId,
-              attemptId: p.attempt_id,
-            });
+          if (shouldUpdateLeadStatus) {
+            await txRepo.updateLeadStatus(lead.id, targetLeadStatus);
           } else {
-            campaign.status = "RUNNING";
             this.logger?.info(
-              "Campaign transitioned from DRAFT to RUNNING on first webhook event",
+              "Skipping lead status update for late older Sarvam attempt",
               {
-                action: "webhook.sarvam.campaign_started",
+                action: "webhook.sarvam.late_attempt_lead_status_preserved",
+                leadId: lead.id,
+                batchId: batch.id,
+                attemptId: p.attempt_id,
+                retryAttempt,
+                maxRetryAttempt: inspection.maxRetryAttempt,
+              },
+            );
+          }
+
+          // 10b. Transition Campaign from DRAFT to RUNNING on first valid call webhook event
+          if (campaign.status === "DRAFT") {
+            const started = await txRepo.markCampaignRunningIfActive(campaign.id);
+            if (!started) {
+              this.logger?.warn("Ignored campaign start on finalized campaign", {
+                action: "webhook.sarvam.campaign_start_ignored",
                 campaignId: campaign.id,
                 tenantId,
                 attemptId: p.attempt_id,
-                callStatus: aggregateCallStatus,
-              },
-            );
-          }
-        }
-
-        // 11. Trigger automatic recording retrieval if completed + connected with interaction_id
-        const isCompleted = p.completion_status?.toLowerCase() === "completed";
-        const hasInteractionId = Boolean(p.interaction_id);
-
-        if (isCompleted && isConnected && hasInteractionId && finalCallId) {
-          try {
-            const queue =
-              this.recordingQueue ?? getQueue("sarvam-recording-retrieval");
-            await queue.add(
-              "fetch-recording",
-              {
-                callId: finalCallId,
-                tenantId,
-                attemptId: p.attempt_id,
-                interactionId: p.interaction_id!,
-                source: "AUTOMATIC",
-              },
-              {
-                jobId: `sarvam-recording:${p.interaction_id}`,
-                attempts: 5,
-                backoff: {
-                  type: "sarvamBackoff",
+              });
+            } else {
+              campaign.status = "RUNNING";
+              this.logger?.info(
+                "Campaign transitioned from DRAFT to RUNNING on first webhook event",
+                {
+                  action: "webhook.sarvam.campaign_started",
+                  campaignId: campaign.id,
+                  tenantId,
+                  attemptId: p.attempt_id,
+                  callStatus: attemptCallStatus,
                 },
-                removeOnComplete: 100,
-                removeOnFail: 500,
-              },
-            );
-
-            this.logger?.info(
-              "Enqueued automatic Sarvam recording retrieval job",
-              {
-                action: "webhook.sarvam.recording_enqueued",
-                callId: finalCallId,
-                attemptId: p.attempt_id,
-                interactionId: p.interaction_id,
-              },
-            );
-          } catch (queueErr) {
-            this.logger?.error(
-              "Failed to enqueue Sarvam recording retrieval job",
-              queueErr,
-              {
-                action: "webhook.sarvam.recording_queue_error",
-                callId: finalCallId,
-                interactionId: p.interaction_id,
-              },
-            );
+              );
+            }
           }
-        }
 
-        this.logger?.info("Sarvam call attempt processed successfully", {
-          action: "webhook.sarvam.success",
-          callId: finalCallId,
+          // 11. Schedule automatic recording retrieval after commit
+          const isCompleted = p.completion_status?.toLowerCase() === "completed";
+          const hasInteractionId = Boolean(p.interaction_id);
+
+          if (isCompleted && isConnected && hasInteractionId && finalCallId) {
+            pendingRecordingJob = {
+              callId: finalCallId,
+              tenantId,
+              attemptId: p.attempt_id,
+              interactionId: p.interaction_id!,
+            };
+          }
+
+          this.logger?.info("Sarvam call attempt processed successfully", {
+            action: "webhook.sarvam.success",
+            callId: finalCallId,
+            attemptId: p.attempt_id,
+            callStatus: attemptCallStatus,
+            leadStatus: shouldUpdateLeadStatus ? targetLeadStatus : lead.status,
+          });
+
+          return {
+            status: "SUCCESS" as const,
+            callId: finalCallId,
+            attemptId: p.attempt_id,
+          };
+        },
+      );
+    } catch (err) {
+      if (this.isSarvamAttemptUniqueViolation(err)) {
+        const existing =
+          typeof this.webhookRepo.findCallBySarvamAttemptId === "function"
+            ? await this.webhookRepo.findCallBySarvamAttemptId(p.attempt_id)
+            : null;
+        this.logger?.info("Sarvam attempt ignored idempotently (unique violation)", {
+          action: "webhook.sarvam.idempotent_unique_violation",
           attemptId: p.attempt_id,
-          callStatus: aggregateCallStatus,
-          leadStatus: targetLeadStatus,
+          callId: existing?.id,
         });
-
         return {
-          status: "SUCCESS" as const,
-          callId: finalCallId,
+          status: "IDEMPOTENT_IGNORED",
           attemptId: p.attempt_id,
+          callId: existing?.id,
         };
-      },
-    );
+      }
+      throw err;
+    }
 
     if (result.status === "SUCCESS") {
+      if (
+        didCommitTransactionalDebit &&
+        typeof this.debitWalletForCall?.runPostDebitChecks === "function"
+      ) {
+        await this.debitWalletForCall.runPostDebitChecks(tenantId);
+      }
+
+      if (pendingRecordingJob) {
+        const jobPayload = pendingRecordingJob as {
+          callId: string;
+          tenantId: string;
+          attemptId: string;
+          interactionId: string;
+        };
+        try {
+          const queue =
+            this.recordingQueue ?? getQueue("sarvam-recording-retrieval");
+          await queue.add(
+            "fetch-recording",
+            {
+              callId: jobPayload.callId,
+              tenantId: jobPayload.tenantId,
+              attemptId: jobPayload.attemptId,
+              interactionId: jobPayload.interactionId,
+              source: "AUTOMATIC",
+            },
+            {
+              jobId: `sarvam-recording:${jobPayload.interactionId}`,
+              attempts: 5,
+              backoff: {
+                type: "sarvamBackoff",
+              },
+              removeOnComplete: 100,
+              removeOnFail: 500,
+            },
+          );
+
+          this.logger?.info(
+            "Enqueued automatic Sarvam recording retrieval job",
+            {
+              action: "webhook.sarvam.recording_enqueued",
+              callId: jobPayload.callId,
+              attemptId: jobPayload.attemptId,
+              interactionId: jobPayload.interactionId,
+            },
+          );
+        } catch (queueErr) {
+          this.logger?.error(
+            "Failed to enqueue Sarvam recording retrieval job",
+            queueErr,
+            {
+              action: "webhook.sarvam.recording_queue_error",
+              callId: jobPayload.callId,
+              interactionId: jobPayload.interactionId,
+            },
+          );
+        }
+      }
+
       try {
         await this.lifecycleService.reconcileAfterCall({
           tenantId,
@@ -584,6 +630,23 @@ export class ProcessSarvamWebhookUseCase {
     }
 
     return result;
+  }
+
+  private isSarvamAttemptUniqueViolation(err: unknown): boolean {
+    if (!(err instanceof Prisma.PrismaClientKnownRequestError)) {
+      return false;
+    }
+    if (err.code !== "P2002") {
+      return false;
+    }
+    const target = err.meta?.target;
+    if (Array.isArray(target)) {
+      return target.some((field) => String(field).includes("sarvamAttemptId"));
+    }
+    if (typeof target === "string") {
+      return target.includes("sarvamAttemptId");
+    }
+    return false;
   }
 
   private verifyWebhookAuth(

@@ -18,10 +18,13 @@ import {
   CampaignSarvamAgentNotFoundError,
   CampaignScheduleRequiredError,
   ExternalCampaignCreationFailedError,
+  ExternalCampaignValidationError,
   MissingRequiredVariablesError,
   RetryConfigNotAllowedError,
   SarvamActiveCampaignLimitReachedError,
 } from "../domain/errors/campaign.errors";
+import { AppError } from "../../../shared/errors/app.error";
+import { ValidationError } from "../../../shared/errors/validation.error";
 
 vi.mock("../../../shared/utils/tenant-freeze.guard", () => ({
   assertTenantNotFrozen: vi.fn().mockResolvedValue(undefined),
@@ -220,6 +223,65 @@ describe("Sarvam Campaign Creation Suite (Phase 1)", () => {
 
       const result = createCampaignSchema.safeParse(payload);
       expect(result.success).toBe(false);
+    });
+
+    it("should reject Sarvam campaign name longer than 50 characters", () => {
+      const result = createCampaignSchema.safeParse({
+        name: "Lead Outreach image test - 27 Dec 2026 - 28 Dec 2026",
+        sarvamAgentId: validAgentId,
+      });
+      expect(result.success).toBe(false);
+      expect(
+        result.error?.issues.some(
+          (i) => i.path[0] === "name" && i.message.includes("50 characters"),
+        ),
+      ).toBe(true);
+    });
+
+    it("should reject Sarvam campaign name with unsupported special characters", () => {
+      const result = createCampaignSchema.safeParse({
+        name: "Lead Outreach @ Test / 2026!",
+        sarvamAgentId: validAgentId,
+      });
+      expect(result.success).toBe(false);
+      expect(
+        result.error?.issues.some(
+          (i) =>
+            i.path[0] === "name" &&
+            i.message.includes("letters, numbers, spaces, hyphens, and underscores"),
+        ),
+      ).toBe(true);
+    });
+
+    it("should accept Sarvam campaign name with exactly 50 valid characters", () => {
+      const result = createCampaignSchema.safeParse({
+        name: "A_b-1 ".repeat(8) + "ab",
+        sarvamAgentId: validAgentId,
+      });
+      expect(result.success).toBe(true);
+    });
+
+    it("should reject Sarvam campaign description longer than 150 characters", () => {
+      const result = createCampaignSchema.safeParse({
+        name: "Valid Sarvam Name",
+        description: "x".repeat(151),
+        sarvamAgentId: validAgentId,
+      });
+      expect(result.success).toBe(false);
+      expect(
+        result.error?.issues.some(
+          (i) => i.path[0] === "description" && i.message.includes("150 characters"),
+        ),
+      ).toBe(true);
+    });
+
+    it("should keep higher name and description limits for Bolna campaigns", () => {
+      const result = createCampaignSchema.safeParse({
+        name: "Bolna Promo @ 2026 - " + "x".repeat(100),
+        description: "d".repeat(500),
+        assistantId: validAssistantId,
+      });
+      expect(result.success).toBe(true);
     });
   });
 
@@ -923,6 +985,62 @@ describe("Sarvam Campaign Creation Suite (Phase 1)", () => {
           sarvamAgentId: validAgentId,
         }),
       ).rejects.toThrow(SarvamActiveCampaignLimitReachedError);
+    });
+
+    it("should reject invalid Sarvam name/description with ValidationError before calling provider", async () => {
+      await expect(
+        useCase.execute(tenantId, {
+          name: "Lead Outreach image test - 27 Dec 2026 - 28 Dec 2026",
+          sarvamAgentId: validAgentId,
+        }),
+      ).rejects.toBeInstanceOf(ValidationError);
+
+      expect(mockCampaignRepo.findSarvamAgentWithApiKey).not.toHaveBeenCalled();
+      expect(mockSarvamClient.createCampaign).not.toHaveBeenCalled();
+      expect(mockCampaignRepo.create).not.toHaveBeenCalled();
+    });
+
+    it("should surface Sarvam 422 AppError as ExternalCampaignValidationError with detail", async () => {
+      mockCampaignRepo.findSarvamAgentWithApiKey = vi.fn().mockResolvedValue(sampleSarvamAgent);
+      mockSarvamClient.createCampaign = vi.fn().mockRejectedValue(
+        new AppError(
+          422,
+          "Failed to create campaign at Sarvam AI: name: String should have at most 50 characters",
+          "SARVAM_API_ERROR",
+          true,
+          { detail: "name: String should have at most 50 characters" },
+        ),
+      );
+
+      let thrownError: any;
+      try {
+        await useCase.execute(tenantId, {
+          name: "Valid Sarvam Campaign",
+          sarvamAgentId: validAgentId,
+        });
+      } catch (err) {
+        thrownError = err;
+      }
+
+      expect(thrownError).toBeInstanceOf(ExternalCampaignValidationError);
+      expect(thrownError.statusCode).toBe(422);
+      expect(thrownError.code).toBe("CAMPAIGN_VALIDATION_FAILED");
+      expect(thrownError.message).toBe("name: String should have at most 50 characters");
+      expect(mockCampaignRepo.create).not.toHaveBeenCalled();
+    });
+
+    it("should keep masking Sarvam 500 AppError as 502 ExternalCampaignCreationFailedError", async () => {
+      mockCampaignRepo.findSarvamAgentWithApiKey = vi.fn().mockResolvedValue(sampleSarvamAgent);
+      mockSarvamClient.createCampaign = vi.fn().mockRejectedValue(
+        new AppError(500, "Failed to create campaign at Sarvam AI: Internal error", "SARVAM_API_ERROR"),
+      );
+
+      await expect(
+        useCase.execute(tenantId, {
+          name: "Valid Sarvam Campaign",
+          sarvamAgentId: validAgentId,
+        }),
+      ).rejects.toBeInstanceOf(ExternalCampaignCreationFailedError);
     });
   });
 

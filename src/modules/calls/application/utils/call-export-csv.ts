@@ -132,7 +132,9 @@ export function serializeCallsToCsv(
         escapeCsvField(call.lead?.name, true),
         escapeCsvField(call.lead?.phone),
         escapeCsvField(humanizeCallStatus(call.status)),
-        escapeCsvField(formatExportDateTime(call.startedAt, timeZone)),
+        escapeCsvField(
+          formatExportDateTime(call.startedAt ?? call.createdAt, timeZone),
+        ),
       ].join(","),
     );
   }

@@ -21,6 +21,8 @@ import {
   optionalCampaignImageUpload,
 } from "../../../shared/middleware/upload";
 import { parseManualLeadsSchema } from "./campaign.schema";
+import type { TenantCallReviewController } from "../../calls/presentation/tenant-call-review.controller";
+import { campaignReviewCountsQuerySchema } from "../../calls/presentation/call.schema";
 
 export function buildTenantCampaignRoutes(
   controller: TenantCampaignController,
@@ -28,6 +30,7 @@ export function buildTenantCampaignRoutes(
   authenticate: AuthenticateMiddleware,
   authorize: AuthorizeMiddleware,
   enforceVerification?: EnforceTenantVerificationMiddleware,
+  callReviewController?: TenantCallReviewController,
 ): Router {
   const router = Router();
 
@@ -66,6 +69,13 @@ export function buildTenantCampaignRoutes(
   router.get("/:id/extraction-insights", controller.extractionInsights);
   router.get("/:id/call-metrics", controller.callMetrics);
   router.get("/:id/goal-metrics", controller.goalMetrics);
+  if (callReviewController) {
+    router.get(
+      "/:id/review-counts",
+      validateQuery(campaignReviewCountsQuerySchema),
+      callReviewController.campaignReviewCounts,
+    );
+  }
   router.post(
     "/:id/parse-leads",
     ...verificationGuard,
