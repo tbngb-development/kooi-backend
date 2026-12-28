@@ -14,7 +14,6 @@ export interface LeadRow {
   name: string | null;
   phone: string;
   email?: string;
-  company?: string;
   [key: string]: string | null | undefined;
 }
 
@@ -110,7 +109,6 @@ const normalizeRow = (row: Record<string, unknown>): LeadRow => {
     name: cleanCustomerName(str(rawName)),
     phone: sanitizePhone(str(rawPhone) ?? ""),
     email: str(row["email"] ?? row["email_address"] ?? row["email address"]),
-    company: str(row["company"] ?? row["company_name"] ?? row["company name"]),
   };
 };
 

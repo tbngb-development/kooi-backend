@@ -105,7 +105,6 @@ export class ResumeBatchUseCase {
       name: l.name,
       phone: l.phone,
       email: l.email ?? undefined,
-      company: l.company ?? undefined,
       ...(l.metadata ?? {}),
     }));
 

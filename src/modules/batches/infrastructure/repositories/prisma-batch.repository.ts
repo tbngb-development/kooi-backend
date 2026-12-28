@@ -461,7 +461,6 @@ export class PrismaBatchRepository implements BatchRepository {
           name: l.name,
           phone: l.phone,
           email: l.email,
-          company: l.company,
           tenantId: l.tenantId,
           contactId,
           campaignId: l.campaignId,
@@ -546,7 +545,6 @@ export class PrismaBatchRepository implements BatchRepository {
       name: l.name,
       phone: l.phone,
       email: l.email,
-      company: l.company,
       metadata: l.metadata as Record<string, unknown> | null,
     }));
   }

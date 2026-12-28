@@ -603,7 +603,6 @@ export class PrismaCallRepository implements CallRepository {
             name: true,
             phone: true,
             email: true,
-            company: true,
           },
         },
         campaign: {

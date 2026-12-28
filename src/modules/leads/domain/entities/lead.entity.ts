@@ -10,7 +10,6 @@ export interface LeadEntityData {
   name: string | null;
   phone: string;
   email: string | null;
-  company: string | null;
   status: LeadStatus;
   doNotCall: boolean;
   stoppedReason?: LeadStopReason | null;

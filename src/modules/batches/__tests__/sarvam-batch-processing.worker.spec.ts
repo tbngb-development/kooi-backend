@@ -57,7 +57,6 @@ describe("BatchProcessingWorker (Sarvam Flow)", () => {
           name: "Aarav Sharma",
           phone: "+919876543210",
           email: null,
-          company: null,
           metadata: { account_number: "ACC-101" },
         },
         {
@@ -65,7 +64,6 @@ describe("BatchProcessingWorker (Sarvam Flow)", () => {
           name: "Diya Verma",
           phone: "+919876543211",
           email: null,
-          company: null,
           metadata: { account_number: "ACC-102" },
         },
       ]),
@@ -286,7 +284,6 @@ describe("BatchProcessingWorker (Sarvam Flow)", () => {
         name: "Aarav Sharma",
         phone: "+919876543210",
         email: null,
-        company: null,
         metadata: {},
       },
     ]);
@@ -1129,7 +1126,6 @@ describe("BatchProcessingWorker (Sarvam Flow)", () => {
         name: l.name,
         phone: l.phone,
         email: l.email ?? null,
-        company: l.company ?? null,
         metadata: l.metadata ?? {},
       })),
     );
@@ -1184,7 +1180,6 @@ describe("BatchProcessingWorker (Sarvam Flow)", () => {
         name: l.name,
         phone: l.phone,
         email: l.email ?? null,
-        company: l.company ?? null,
         metadata: l.metadata ?? {},
       })),
     );

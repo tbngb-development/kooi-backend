@@ -1,4 +1,4 @@
-import { type CallStatus } from "@prisma/client";
+import { type CallStatus, type VoiceProvider } from "@prisma/client";
 import { type LeadEntityData } from "../../domain/entities/lead.entity";
 
 export interface ListLeadsFilters {
@@ -49,13 +49,18 @@ export interface DetailedLeadResult extends LeadEntityData {
   } | null;
   calls: Array<{
     id: string;
+    provider: VoiceProvider | null;
     bolnaCallId: string | null;
+    sarvamAttemptId: string | null;
     status: CallStatus;
     duration: number | null;
     cost: number | null;
     recording: string | null;
     transcript: string | null;
     summary: string | null;
+    callHistory: unknown | null;
+    startedAt: Date | null;
+    endedAt: Date | null;
     createdAt: Date;
     callAnalysis: {
       id: string;

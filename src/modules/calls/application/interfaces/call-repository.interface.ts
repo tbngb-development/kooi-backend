@@ -98,7 +98,6 @@ export interface DetailedCallResult extends CallEntityData {
     name: string | null;
     phone: string;
     email: string | null;
-    company: string | null;
   } | null;
   campaign: {
     id: string;

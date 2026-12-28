@@ -366,7 +366,6 @@ model Lead {
   name          String?
   phone         String
   email         String?
-  company       String?
   status        LeadStatus      @default(PENDING)
   stoppedReason LeadStopReason?
   tenantId      String

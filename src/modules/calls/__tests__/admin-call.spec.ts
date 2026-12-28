@@ -75,7 +75,6 @@ describe("Module 4: Admin Calls & Telemetry", () => {
       name: "Ramesh Sharma",
       phone: "+919876543210",
       email: "ramesh@example.com",
-      company: "Sharma Ventures",
     },
     campaign: {
       id: "campaign-1",
